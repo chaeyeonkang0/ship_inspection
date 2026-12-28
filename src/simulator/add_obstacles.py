@@ -2,6 +2,8 @@
 
   python -m src.simulator.add_obstacles            구획마다 세로 배관, 기둥, 가로 배관
   python -m src.simulator.add_obstacles --remove   지우기
+
+배관이 저장된 맵 NTNU_BallastTank_Pipes에서는 실행할 필요가 없다 (model/build_pipe_level.py로 만든 맵).
 """
 import sys
 import airsim
@@ -20,6 +22,8 @@ def main():
     check_map(c)
     if "--remove" in sys.argv:
         return print("지운 장애물:", remove(c))
+    if c.simListSceneObjects("saved_.*"):
+        sys.exit("이 맵에는 배관이 이미 저장되어 있습니다.")
     items = [(f"{name}_c{n + 1}", (0.1 + 10.1 * n + x, y, z), d, length, axis)
              for n in range(8) for name, (x, y, z), d, length, axis in LAYOUT]
     spawn(c, items)

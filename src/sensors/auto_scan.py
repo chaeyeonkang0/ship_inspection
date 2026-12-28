@@ -18,8 +18,8 @@ from src.sensors.scanner import NAME, Scanner, check_map, merge, new_folder
 PITCH, FIRST = 10.1, 0.1         # 구획 간격, 1번 구획 중심 x
 DOOR = 5.0                       # 격벽 통로 가운데 높이
 
-# 구획 안에서 도는 경로 (구획 중심 기준 x, y, 높이)
-RING = [(-3, -2.6), (-3, 2.6), (3, 2.6), (3, -2.6)]
+# 구획 안에서 도는 경로 (구획 중심 기준 x, y, 높이). add_obstacles의 배관과 기둥 사이로도 지나갈 수 있다
+RING = [(-3, -2.6), (-3, 2.6), (1, 2.6), (4, 1), (4, -2.6), (1, -2.6)]
 ROUTE = ([(x, y, 0.8) for x, y in RING] + [(0, 0, 3.0), (0, 0, 7.0)]
          + [(x, y, 8.6) for x, y in RING] + [(0, 0, DOOR)])
 

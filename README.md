@@ -5,6 +5,13 @@
 ## 실행
 
 언리얼에서 `콘텐츠/Ship/NTNU_BallastTank` 레벨을 열고 플레이(`Alt+P`)를 누른 뒤, `airsim_env` 터미널에서 실행한다.
+
+| 레벨 (`콘텐츠/Ship/`) | 내용 |
+|---|---|
+| `NTNU_BallastTank` | 원래 선박. 회피 실험(`apf_test`)은 여기서 한다 |
+| `NTNU_BallastTank_Pipes` | 배관, 기둥, 가로보가 저장된 선박. 자율 점검과 스캔용 |
+| `VoxelMap_Tank` | 복셀맵으로 만든 선박 |
+
 ```
 cd c:\dev\ship_inspection
 ```
@@ -15,14 +22,14 @@ cd c:\dev\ship_inspection
 | 비행 없이 점검 계획만 보기 | `python -m src.inspection.auto_inspect 1 --plan` |
 | 장애물(배관, 기둥, 가로보) 넣기 / 빼기 | `python -m src.simulator.add_obstacles` / `... --remove` |
 | 속도 검증: 지도에 없는 기둥 | `python -m src.control.apf_test --obstacle` |
-| 속도 검증: 격벽 (복셀맵 거리) | `python -m src.control.apf_test` |
+| 속도 검증: 격벽 (복셀맵 거리) | `python -m src.control.apf_test --map data/scans/<배관 없이 스캔한 폴더>` |
 | 키보드 조종 (`--scan`은 스캔 저장) | `python -m src.control.keyboard_control --scan` |
 | 8구획 자동 스캔 (`1`이면 1번만) | `python -m src.sensors.auto_scan` |
 | 복셀맵 만들기 (언리얼 꺼도 됨) | `python -m src.mapping.voxel_map --show` |
 | 복셀맵을 입체 그림으로 | `python -m src.mapping.voxel_view` |
 | 복셀맵을 언리얼 레벨로 | `python -m src.mapping.voxel_to_unreal` |
 
-장애물은 플레이를 멈추면 사라진다. `apf_test`는 24개 장애물을 뺀 상태에서 실행한다.
+장애물은 플레이를 멈추면 사라진다. 복셀맵에도 넣으려면 장애물을 넣은 다음 스캔한다. `apf_test`는 24개 장애물을 뺀 상태에서 실행한다.
 복셀맵 프로그램은 `data/scans/`의 가장 최근 스캔을 쓴다. 다른 스캔은 폴더 경로를 뒤에 붙인다.
 
 ## 폴더

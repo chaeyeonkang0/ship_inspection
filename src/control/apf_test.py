@@ -3,6 +3,7 @@
   python -m src.control.apf_test                 다섯 방법 x 0.5, 1, 2 m/s 전부 (약 5분)
   python -m src.control.apf_test combined 2.0    하나만          python -m src.control.apf_test 2.0   그 속도의 다섯 방법
   python -m src.control.apf_test plot            모은 결과를 표와 그림으로
+  --map data/scans/폴더명   격벽 실험에 쓸 복셀맵 (기본은 가장 최근). 배관을 넣고 스캔한 지도는 기둥이 가까워 맞지 않는다.
   --obstacle 을 붙이면 격벽 대신 지도에 없는 기둥으로 실험한다. 거리는 실시간 라이다로 잰다.
 
 조종사가 격벽 쪽으로 계속 미는 상황이다. 드론은 복셀맵의 거리만 보고 1 m 앞에서 멈춰야 한다.
@@ -25,6 +26,7 @@ WALL_X = 5.1                               # 1번 격벽의 실제 앞면 (채�
 HEIGHT = 3.0                               # 통로(4~6 m)보다 낮아 앞이 막힌 높이
 START = {0.5: 3.5, 1.0: 5.0, 2.0: 8.0}     # 속도별 출발 거리 (m)
 OBSTACLE = "--obstacle" in sys.argv
+MAP = sys.argv[sys.argv.index("--map") + 1] if "--map" in sys.argv[:-1] else None
 PILLAR = np.array([4.0, 0.0])              # 기둥 중심 (선박 좌표), 지름은 아래
 PILLAR_D = 0.6
 if OBSTACLE:
@@ -113,7 +115,7 @@ def report(name, speed, log):
 
 def fly(cases):
     if not OBSTACLE:
-        path = latest_map()
+        path = Path(MAP) / "tsdf_map.npz" if MAP else latest_map()
         print("복셀맵:", path)
         field = DistanceMap(path, HEIGHT)
     c = airsim.MultirotorClient(timeout_value=60)
@@ -179,7 +181,7 @@ def plot():
 
 
 def main():
-    a = [x for x in sys.argv[1:] if x != "--obstacle"]
+    a = [x for x in sys.argv[1:] if x not in ("--obstacle", "--map", MAP)]
     if a == ["plot"]:
         return plot()
     if not a:
