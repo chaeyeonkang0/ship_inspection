@@ -25,6 +25,7 @@ cd c:\dev\ship_inspection
 | 속도 검증: 격벽 (복셀맵 거리) | `python -m src.control.apf_test --map data/scans/<배관 없이 스캔한 폴더>` |
 | 키보드 조종 (`--scan`은 스캔 저장) | `python -m src.control.keyboard_control --scan` |
 | 8구획 자동 스캔 (`1`이면 1번만) | `python -m src.sensors.auto_scan` |
+| SLAM: 라이다와 CAD로 위치 추정 (언리얼 꺼도 됨) | `python -m src.localization.icp` |
 | 복셀맵 만들기 (언리얼 꺼도 됨) | `python -m src.mapping.voxel_map --show` |
 | 복셀맵을 입체 그림으로 | `python -m src.mapping.voxel_view` |
 | 복셀맵을 언리얼 레벨로 | `python -m src.mapping.voxel_to_unreal` |
@@ -39,6 +40,7 @@ src/
   simulator/    드론·라이다 설정(settings), 장애물(obstacles, add_obstacles)
   sensors/      스캔 저장과 좌표 변환(scanner), 자동 스캔(auto_scan)
   mapping/      TSDF 복셀맵(voxel_map), 그림(voxel_view), 언리얼로(voxel_to_unreal), 거리 읽기(distance_map)
+  localization/ 라이다 위치 추정(icp)
   planning/     CAD 점유 지도와 A*(cad), 벽 점검 경로와 점검률(sweep)
   control/      회피 식(apf), 여러 면 회피(avoid), 회피 실험(apf_test), 키보드(keyboard_control)
   inspection/   자율 점검(auto_inspect)
