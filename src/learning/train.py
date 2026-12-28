@@ -7,7 +7,9 @@
   ddpg  critic 1개, 매번 actor 갱신, 목표 행동에 잡음 없음
   td3   critic 2개 중 작은 값, 2번에 1번 actor 갱신, 목표 행동에 잡음
   bc    강화학습 없이 a*를 그대로 따라 배우는 모방 학습
-보상은 1 - sum((a - a*)^2) (-1.5~1), 도착 +2, 충돌 -2. 관측, 환경, 신경망, 학습량은 모두 같다.
+보상은 1 - sum((a - a*)^2) (-1.5~1), 도착 +2, 충돌 -2.
+--progress를 붙이면 목표에 가까워진 만큼 점수를 주는 보상으로 바꾼다 (a*는 약하게만 참고, none은 a* 없음).
+  결과는 results/learning_progress/. 관측, 환경, 신경망, 학습량은 모두 같다.
 결과: results/learning/<방법>_<참조>_<시드>.json, 신경망은 data/learning/
 """
 import argparse
@@ -26,7 +28,8 @@ from src.control.reference_action import REFERENCES
 from src.learning.tank_env import ACT, OBS, TankEnv, evaluate
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT, NETS = ROOT / "results" / "learning", ROOT / "data" / "learning"
+PROGRESS = "--progress" in sys.argv
+OUT, NETS = (ROOT / top / ("learning_progress" if PROGRESS else "learning") for top in ("results", "data"))
 ENVS, UPDATES, BATCH = 64, 16, 256       # 동시에 도는 환경, 한 걸음마다 갱신 횟수, 한 번에 배우는 경험 수
 STEPS = 12000                            # 한 걸음에 경험 64개 -> 경험 77만 개, 갱신 19만 번
 WARMUP, MEMORY = 200, 500_000
@@ -72,7 +75,7 @@ class Learner:
         if td3 and self.count % 2:
             return
         q = self.critics[0](torch.cat([o, self.actor(o)], 1)).mean()
-        self.q = float(q)
+        self.q = q.item()
         self.opt_a.zero_grad(); (-q).backward(); self.opt_a.step()
         with torch.no_grad():
             for new, old in ((self.actor, self.actor_old), (self.critics, self.critics_old)):
@@ -83,7 +86,7 @@ class Learner:
 def train(method, reference, seed, steps=STEPS):
     torch.set_num_threads(1)
     torch.manual_seed(seed)
-    rng, env, me = np.random.default_rng(seed), TankEnv(ENVS, reference, seed), Learner(method)
+    rng, env, me = np.random.default_rng(seed), TankEnv(ENVS, reference, seed, progress=PROGRESS), Learner(method)
     shapes = dict(o=OBS, a=ACT, r=0, o2=OBS, done=0, advice=ACT)
     size = min(MEMORY, steps * ENVS)
     memory = {k: torch.zeros((size, n) if n else size) for k, n in shapes.items()}
@@ -120,7 +123,7 @@ def run_alone(job):
     """학습 하나를 별도 프로그램으로 돌린다. 하나가 메모리 부족 등으로 죽어도 나머지는 계속된다."""
     name = "_".join(map(str, job))
     for _ in range(2):                           # 실패하면 한 번 더
-        p = subprocess.run([sys.executable, "-m", "src.learning.train", *map(str, job)], cwd=ROOT, capture_output=True,
+        p = subprocess.run([sys.executable, "-m", "src.learning.train", *map(str, job), *(["--progress"] if PROGRESS else [])], cwd=ROOT, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8", "OMP_NUM_THREADS": "1"})
         if p.returncode == 0:
             return json.loads((OUT / f"{name}.json").read_text(encoding="utf-8"))
@@ -143,7 +146,9 @@ def report():
              "|---|---|---|---|---|---|---|---|---|---|"]
     keys, bars = ("arrive", "crash", "stuck", "time", "nearest", "shakes"), {}
     for method in ("none", "bc", "ddpg", "td3"):
-        for ref in REFERENCES:
+        for ref in (*REFERENCES, "none"):
+            if (method, ref) == ("none", "none"):
+                continue
             group = [r["final"] for r in runs if (r["method"], r["reference"]) == (method, ref)]
             if method == "none":
                 def act(env, obs):
@@ -164,13 +169,15 @@ def report():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, axes = plt.subplots(2, 3, figsize=(13, 6.5), sharey="row")
-    methods, colors = ("none", "bc", "ddpg", "td3"), {"distance": "#f47230", "velocity": "#257de0"}
+    methods, colors = ("none", "bc", "ddpg", "td3"), {"distance": "#f47230", "velocity": "#257de0", "none": "#8a8a8a"}
+    refs = [r for r in colors if any(k[1] == r for k in bars)]
+    width = 0.8 / len(refs)
     for col, top in enumerate(TOPS):
         for row, what in enumerate(("Arrived (%)", "Crashed (%)")):
             ax = axes[row, col]
-            for j, ref in enumerate(REFERENCES):
+            for j, ref in enumerate(refs):
                 have = [i for i, m in enumerate(methods) if (m, ref, top) in bars]
-                ax.bar([i + 0.4 * j - 0.2 for i in have], [bars[methods[i], ref, top][0][row] for i in have], 0.38, color=colors[ref],
+                ax.bar([i + width * (j - (len(refs) - 1) / 2) for i in have], [bars[methods[i], ref, top][0][row] for i in have], width * 0.95, color=colors[ref],
                        yerr=[bars[methods[i], ref, top][1][row] for i in have], capsize=3, label=f"{ref} a*")
             ax.set_xticks(range(4), ("no learning", "imitation", "DDPG", "TD3"))
             ax.spines[["top", "right"]].set_visible(False)
@@ -187,6 +194,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("job", nargs="*")
     ap.add_argument("--hours", type=float)
+    ap.add_argument("--progress", action="store_true")
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--workers", type=int, default=5)
     ap.add_argument("--steps", type=int, default=STEPS)
@@ -200,7 +208,9 @@ def main():
     if not a.hours:
         sys.exit(__doc__)
     end = time.time() + a.hours * 3600
-    jobs = [(m, r, s) for s in range(a.seeds) for m in ("td3", "ddpg", "bc") for r in REFERENCES]
+    jobs = [(m, r, s) for s in range(a.seeds) for m, r in
+            ([(m, r) for m in ("td3", "ddpg") for r in (*REFERENCES, "none")] if PROGRESS
+             else [(m, r) for m in ("td3", "ddpg", "bc") for r in REFERENCES])]
     jobs = [j for j in jobs if not (OUT / f"{j[0]}_{j[1]}_{j[2]}.json").exists()]
     print(f"할 일 {len(jobs)}개, 동시에 {a.workers}개", flush=True)
     stay_awake()

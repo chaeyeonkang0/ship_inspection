@@ -178,6 +178,18 @@ class Pilot:
         return missed * step
 
 
+def coverage(cad, n, wall, rows, shots, found):
+    """벽에서 카메라에 보인 면적의 비율 (%). rows를 주면 그 높이까지만 본다."""
+    cells = cad.occupied.copy()
+    cells[tuple(found.T)] = True
+    at = lambda p: cells[tuple(np.clip(cad.index(p), 0, np.array(cad.shape) - 1).transpose(2, 0, 1))]
+    target, normal = wall_target(cad, n, wall)
+    if rows:
+        top = rows[-1][0][2]
+        normal, target = normal[target[:, 2] < top], target[target[:, 2] < top]
+    return seen(at, target, normal, shots).mean() * 100
+
+
 def draw(path, cad, sweeps, track, new):
     import matplotlib
     matplotlib.use("Agg")
@@ -240,35 +252,33 @@ def main():
         from src.localization.online import SlamScanner
         c.hoverAsync(vehicle_name=NAME).join()
     pilot, lines, began, stopped = Pilot(c, cad, SlamScanner(c) if a.slam else Scanner(c)), [], time.time(), ""
+    done = []
     try:
         for n, wall, rows in plan:
             first, t = len(pilot.shots), time.time()
             missed = sum(pilot.sweep(*row) for row in rows)
-            cells = cad.occupied.copy()
-            cells[tuple(pilot.new.T)] = True
-            at = lambda p: cells[tuple(np.clip(cad.index(p), 0, np.array(cad.shape) - 1).transpose(2, 0, 1))]
-            target, normal = wall_target(cad, n, wall)
-            if a.rows:
-                top = rows[-1][0][2]
-                normal, target = normal[target[:, 2] < top], target[target[:, 2] < top]
-            rate = pilot.think(seen, at, target, normal, pilot.shots[first:]).mean() * 100
-            lines.append(f"구획 {n} {wall:5s}  점검률 {rate:5.1f}%   막혀서 못 훑은 길이 {missed:4.1f} m   {time.time() - t:4.0f}초")
-            print(lines[-1], flush=True)
+            done.append((n, wall, rows, pilot.shots[first:], pilot.new.copy(), missed, time.time() - t))
+            print(f"구획 {n} {wall} 끝", flush=True)
     except (KeyboardInterrupt, RuntimeError) as e:
         stopped = f"중단: {e or '사용자가 멈춤'}"
         print(stopped)
     finally:
         c.hoverAsync(vehicle_name=NAME)
+        flight = time.time() - began
         pilot.s.close()
         folder = new_folder()
         pilot.s.save(folder / "comp_0.npz", 0)
         merge(folder)
+    for n, wall, rows, shots, found, missed, took in done:       # 오래 걸리는 점검률 계산은 비행이 끝난 뒤에
+        rate = coverage(cad, n, wall, rows if a.rows else None, shots, found)
+        lines.append(f"구획 {n} {wall:5s}  점검률 {rate:5.1f}%   막혀서 못 훑은 길이 {missed:4.1f} m   {took:4.0f}초")
+        print(lines[-1], flush=True)
     track, new = np.array(pilot.track), pilot.new * VOXEL + LOW + VOXEL / 2
     if len(track):
         track[:, 0] -= track[0, 0]
         np.savetxt(out / "track.csv", track, delimiter=",", fmt="%.3f", comments="",
                    header="time_s,x,y,z,vx,vy,vz,nearest_m")
-        lines.append(f"비행 {time.time() - began:.0f}초, 가장 가까웠던 거리 {np.nanmin(track[:, 7]):.2f} m, "
+        lines.append(f"비행 {flight:.0f}초, 가장 가까웠던 거리 {np.nanmin(track[:, 7]):.2f} m, "
                      f"CAD에 없는 칸 {len(new)}개, {stopped or '충돌 없음'}")
         print(lines[-1])
     if a.slam:

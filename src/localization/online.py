@@ -103,7 +103,7 @@ class SlamScanner(Scanner):
         imu = self.c.getImuData("", NAME)
         dt = (imu.time_stamp - self.time) / 1e9
         if dt > 0.3:                             # 오래 못 읽었으면 IMU를 이어 붙이지 않고 다음 SLAM 결과로 다시 시작
-            self.restart = True
+            self.restart, self.good = True, time.time()      # 멈춰 있던 시간은 위치를 잃은 시간으로 세지 않는다
         elif dt > 0:
             force, turn = imu.linear_acceleration.to_numpy_array(), imu.angular_velocity.to_numpy_array()
             self.R = self.R @ rotation(turn * dt)

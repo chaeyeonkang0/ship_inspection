@@ -16,6 +16,7 @@ LAG, TURN_LAG, TURN_MAX = 0.75, 0.2, 1.5         # 속도 지연 (s), 회전 지
 DT, LIMIT = 0.1, 400                     # 한 걸음 (s), 한 번에 최대 걸음 수
 REACH, RAYS, SIGHT, POLES = 0.3, 36, 5.0, 4       # 도착 거리, 광선 수, 보는 거리 (m), 기둥 최대 수
 OBS, ACT = RAYS + 9, 2
+GUIDE, TIME_COST, ARRIVE, CRASH = 0.3, 0.2, 10, -20        # 전진 보상을 쓸 때: a* 비중, 시간 벌점, 도착, 충돌
 ANGLES = np.arange(RAYS) * 2 * np.pi / RAYS - np.pi
 
 
@@ -24,9 +25,10 @@ def wrap(a):
 
 
 class TankEnv:
-    def __init__(self, count, reference="velocity", seed=0, top=None):
+    def __init__(self, count, reference="velocity", seed=0, top=None, progress=False):
         self.n, self.rng, self.fixed_top = count, np.random.default_rng(seed), top
-        self.reference = REFERENCES[reference]
+        self.progress, self.guide = progress, 0.0 if reference == "none" else GUIDE
+        self.reference = REFERENCES["velocity" if reference == "none" else reference]
         self.p, self.v, self.goal, self.last = (np.zeros((count, 2)) for _ in range(4))
         self.yaw, self.spin, self.top = (np.zeros(count) for _ in range(3))
         self.pole, self.radius = np.zeros((count, POLES, 2)), np.zeros((count, POLES))
@@ -108,15 +110,21 @@ class TankEnv:
         """반환: 보상, 충돌, 시간 초과, 도착. renew면 도착한 드론에 새 목표를 준다 (끝내면 남은 보상을 잃어 도착을 피하게 된다)"""
         action = np.clip(action, -1, 1)
         reward = np.clip(1 - ((action - self.advice()) ** 2).sum(1), -1.5, 1)
+        before = self.goal_angle()[1]
         heading = np.stack([np.cos(self.yaw), np.sin(self.yaw)], 1)
         self.v += (action[:, :1] * self.top[:, None] * heading - self.v) * (1 - np.exp(-DT / LAG))
         self.spin += (action[:, 1] * TURN_MAX - self.spin) * (1 - np.exp(-DT / TURN_LAG))
         self.p, self.yaw = self.p + self.v * DT, wrap(self.yaw + self.spin * DT)
         self.last, self.steps = action.astype(float), self.steps + 1
         self.gap = self.obstacles()[0].min(1)
-        crash, there = self.gap < BODY, self.goal_angle()[1] < REACH
+        dist = self.goal_angle()[1]
+        crash, there = self.gap < BODY, dist < REACH
         there &= ~crash
-        reward = np.where(crash, -2, np.where(there, 2, reward))
+        if self.progress:                        # 목표에 가까워진 만큼 점수. 가만히 있으면 손해다
+            reward = self.guide * (reward - 1) + (before - dist) / (self.top * DT) - TIME_COST
+            reward = np.where(crash, CRASH, np.where(there, ARRIVE, reward))
+        else:                                    # 기준 논문의 보상
+            reward = np.where(crash, -2, np.where(there, 2, reward))
         if renew and there.any():
             self.new_goal(np.flatnonzero(there))
         return reward, crash, (self.steps >= LIMIT) & ~crash, there
