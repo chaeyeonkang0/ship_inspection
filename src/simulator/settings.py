@@ -7,9 +7,12 @@ lidar = {"SensorType": 6, "Enabled": True, "NumberOfChannels": 16,
          "HorizontalFOVStart": -180, "HorizontalFOVEnd": 180,
          "X": 0, "Y": 0, "Z": -0.3, "Roll": 0, "Pitch": 0, "Yaw": 0,
          "DrawDebugPoints": False, "DataFrame": "SensorLocalFrame"}
+# 드론 아래 0.1 m에서 바닥까지의 거리를 재는 고도 센서. 잡음은 AirSim 기본값 (표준편차 약 0.2 m)
+altimeter = {"SensorType": 5, "Enabled": True, "MinDistance": 0.2, "MaxDistance": 40,
+             "X": 0, "Y": 0, "Z": 0.1, "Roll": 0, "Pitch": -90, "Yaw": 0, "DrawDebugPoints": False}
 settings = {"SettingsVersion": 1.2, "SimMode": "Multirotor",
             "Vehicles": {"Drone1": {"VehicleType": "SimpleFlight", "AutoCreate": True,
-                                    "Sensors": {"Lidar1": lidar}}}}
+                                    "Sensors": {"Lidar1": lidar, "Altimeter": altimeter}}}}
 
 home = Path.home()
 folders = [home / "Documents", home / "OneDrive" / "Documents", home / "OneDrive" / "문서"]

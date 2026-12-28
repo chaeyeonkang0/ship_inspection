@@ -2,6 +2,7 @@
 
   python -m src.sensors.auto_scan          8개 구획 전부
   python -m src.sensors.auto_scan 1 2      1, 2번 구획만
+  python -m src.sensors.auto_scan --dense  SLAM용: 초당 약 10장과 고도 센서를 data/slam/에 기록
 
 결과: data/scans/<날짜_시각>/frames.npz  (uav_inspection의 Voxblox 입력과 같은 형식)
   points_0, points_1, ...  스캔별 점군 (센서 좌표)
@@ -13,7 +14,7 @@
 import sys
 import time
 import airsim
-from src.sensors.scanner import NAME, Scanner, check_map, merge, new_folder
+from src.sensors.scanner import NAME, SCANS, SLAM, Scanner, check_map, merge, new_folder
 
 PITCH, FIRST = 10.1, 0.1         # 구획 간격, 1번 구획 중심 x
 DOOR = 5.0                       # 격벽 통로 가운데 높이
@@ -25,19 +26,20 @@ ROUTE = ([(x, y, 0.8) for x, y in RING] + [(0, 0, 3.0), (0, 0, 7.0)]
 
 
 def main():
-    comps = [int(a) for a in sys.argv[1:]] or list(range(1, 9))
+    dense = "--dense" in sys.argv
+    comps = [int(a) for a in sys.argv[1:] if a != "--dense"] or list(range(1, 9))
     if not all(1 <= n <= 8 for n in comps):
         sys.exit("구획 번호는 1~8입니다.")
     c = airsim.MultirotorClient(timeout_value=60)
     c.confirmConnection()
     check_map(c)
-    out = new_folder()
+    out = new_folder(SLAM if dense else SCANS)
 
     c.enableApiControl(True, NAME)
     c.armDisarm(True, NAME)
     if c.getMultirotorState(NAME).landed_state == airsim.LandedState.Landed:
         c.takeoffAsync(vehicle_name=NAME).join()
-    s, n = Scanner(c), 0
+    s, n = Scanner(c, dense), 0
     try:
         x, y, _ = s.position()
         s.go((x, y, DOOR), record=False)            # 어느 구획에 있든 통로 높이로 올라가

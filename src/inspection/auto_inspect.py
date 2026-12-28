@@ -3,6 +3,7 @@
   python -m src.inspection.auto_inspect 1                 1번 구획의 네 벽 (약 15~20분)
   python -m src.inspection.auto_inspect 1 --walls left    왼쪽 벽만. left | right | front | back, 쉼표로 여러 개
   python -m src.inspection.auto_inspect 1 --plan          비행하지 않고 계획 그림만
+  --slam 을 붙이면 시뮬레이터 위치 대신 SLAM(라이다, 고도 센서, IMU)이 구한 위치와 속도로 난다.
 
 1. 계획: CAD에서 벽마다 1 m 앞의 촬영 경로를 만든다 (사전 지도).
 2. 이동: 구획 사이는 CAD 위에서 A*로 통로를 찾아간다.
@@ -11,11 +12,12 @@
    라이다가 못 보는 위아래는 CAD와 찾은 새 물체로 같은 제한을 건다.
 4. 새 물체: 라이다가 CAD에 없는 것을 찾으면 지도에 넣고 돌아가는 길을 다시 찾는다.
 결과: results/inspection/<날짜_시각>/ 에 경로, 새 물체, 점검률. 스캔은 data/scans/에 저장.
-위치는 시뮬레이터 참값이다. 점검률은 카메라 시야로 계산한 것이며 사진은 저장하지 않는다.
+--slam이 없으면 위치는 시뮬레이터 참값이다. 점검률은 카메라 시야로 계산한 것이며 사진은 저장하지 않는다.
 """
 import argparse
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import airsim
 import numpy as np
@@ -23,7 +25,7 @@ from src.control.apf import A_BRAKE, TAU
 from src.control.avoid import nearest_faces, safe_velocity
 from src.planning.cad import CadMap, FIRST, LOW, PITCH, VOXEL, clear_line, find_path
 from src.planning.sweep import CEILING, FLOOR, WALLS, footprint, seen, wall_sweeps, wall_target
-from src.sensors.scanner import FLIP, NAME, Scanner, check_map, merge, new_folder, state
+from src.sensors.scanner import FLIP, NAME, Scanner, check_map, merge, new_folder
 
 ROOT = Path(__file__).resolve().parents[2]
 SWEEP, TRAVEL = 1.0, 1.5         # 점검 / 이동 속도 (m/s)
@@ -39,9 +41,9 @@ class Blocked(Exception):
 
 
 class Pilot:
-    def __init__(self, c, cad):
-        self.c, self.cad = c, cad
-        self.s = Scanner(c)
+    def __init__(self, c, cad, scanner):
+        self.c, self.cad, self.s = c, cad, scanner
+        self.helper = ThreadPoolExecutor(1)
         self.blocked = cad.near(CAD_MARGIN)
         self.known = cad.near(0.3)               # 라이다 점이 여기 안이면 CAD에 있는 구조물
         self.hits = np.zeros(cad.shape, np.uint16)
@@ -98,8 +100,7 @@ class Pilot:
         moved_at, moved_from = time.time(), None
         while True:
             appeared = self.look()
-            p, v = state(self.c)
-            p, v = self.s.to_ship(p), v * FLIP
+            p, v = self.s.motion()
             error = goal - p
             dist = np.linalg.norm(error)
             if dist < tol:
@@ -124,6 +125,15 @@ class Pilot:
             if shoot and (not self.shots or np.linalg.norm(p - self.shots[-1][0]) > 0.3):
                 self.shots.append((p, face))
 
+    def think(self, work, *args):
+        """오래 걸리는 계산을 하는 동안 제자리에 멈추고 위치 추적은 계속한다."""
+        self.c.hoverAsync(vehicle_name=NAME)
+        job = self.helper.submit(work, *args)
+        while not job.done():
+            self.s.motion()
+            time.sleep(0.01)
+        return job.result()
+
     def travel(self, goal, face, speed=TRAVEL):
         """CAD와 새 물체를 피하는 길로 간다. 다른 구획이면 통로 한가운데를 지난다. 갈 수 없으면 False."""
         here, there = (int(round((x - FIRST) / PITCH)) for x in (self.s.position()[0], goal[0]))
@@ -137,7 +147,7 @@ class Pilot:
 
     def go(self, goal, face, speed, tol=0.25):
         for _ in range(8):
-            path = find_path(self.cad, self.blocked, self.s.position(), goal)
+            path = self.think(find_path, self.cad, self.blocked, self.s.position(), goal)
             if path is None:
                 return False
             try:
@@ -203,6 +213,7 @@ def main():
     ap.add_argument("--walls", default="left,front,right,back")
     ap.add_argument("--rows", type=int, help="벽마다 아래에서 몇 줄만 (시험용)")
     ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--slam", action="store_true")
     a = ap.parse_args()
     walls = a.walls.split(",")
     if not all(1 <= n <= 8 for n in a.comps) or not all(w in WALLS for w in walls):
@@ -225,7 +236,10 @@ def main():
     c.armDisarm(True, NAME)
     if c.getMultirotorState(NAME).landed_state == airsim.LandedState.Landed:
         c.takeoffAsync(vehicle_name=NAME).join()
-    pilot, lines, began, stopped = Pilot(c, cad), [], time.time(), ""
+    if a.slam:
+        from src.localization.online import SlamScanner
+        c.hoverAsync(vehicle_name=NAME).join()
+    pilot, lines, began, stopped = Pilot(c, cad, SlamScanner(c) if a.slam else Scanner(c)), [], time.time(), ""
     try:
         for n, wall, rows in plan:
             first, t = len(pilot.shots), time.time()
@@ -237,7 +251,7 @@ def main():
             if a.rows:
                 top = rows[-1][0][2]
                 normal, target = normal[target[:, 2] < top], target[target[:, 2] < top]
-            rate = seen(at, target, normal, pilot.shots[first:]).mean() * 100
+            rate = pilot.think(seen, at, target, normal, pilot.shots[first:]).mean() * 100
             lines.append(f"구획 {n} {wall:5s}  점검률 {rate:5.1f}%   막혀서 못 훑은 길이 {missed:4.1f} m   {time.time() - t:4.0f}초")
             print(lines[-1], flush=True)
     except (KeyboardInterrupt, RuntimeError) as e:
@@ -245,6 +259,7 @@ def main():
         print(stopped)
     finally:
         c.hoverAsync(vehicle_name=NAME)
+        pilot.s.close()
         folder = new_folder()
         pilot.s.save(folder / "comp_0.npz", 0)
         merge(folder)
@@ -256,6 +271,10 @@ def main():
         lines.append(f"비행 {time.time() - began:.0f}초, 가장 가까웠던 거리 {np.nanmin(track[:, 7]):.2f} m, "
                      f"CAD에 없는 칸 {len(new)}개, {stopped or '충돌 없음'}")
         print(lines[-1])
+    if a.slam:
+        lines.append(pilot.s.report())
+        print(lines[-1])
+        np.savetxt(out / "slam_error.csv", pilot.s.errors[::20], delimiter=",", fmt="%.4f", comments="", header="ex,ey,ez,evx,evy,evz")
     np.savetxt(out / "new_objects.csv", new, delimiter=",", fmt="%.2f", header="x,y,z", comments="")
     (out / "report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     draw(out / "path.png", cad, sweeps, track, new)
