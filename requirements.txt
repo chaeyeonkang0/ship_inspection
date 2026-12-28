@@ -1,0 +1,4 @@
+numpy
+matplotlib
+msgpack-rpc-python
+# airsim: C:\dev\AirSim\PythonClient 를 사용

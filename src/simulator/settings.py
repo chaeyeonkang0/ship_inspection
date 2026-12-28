@@ -1,0 +1,30 @@
+import json, shutil
+from pathlib import Path
+
+lidar = {"SensorType": 6, "Enabled": True, "NumberOfChannels": 16,
+         "RotationsPerSecond": 10, "PointsPerSecond": 100000, "Range": 100,
+         "VerticalFOVUpper": 15, "VerticalFOVLower": -15,
+         "HorizontalFOVStart": -180, "HorizontalFOVEnd": 180,
+         "X": 0, "Y": 0, "Z": -0.3, "Roll": 0, "Pitch": 0, "Yaw": 0,
+         "DrawDebugPoints": False, "DataFrame": "SensorLocalFrame"}
+settings = {"SettingsVersion": 1.2, "SimMode": "Multirotor",
+            "Vehicles": {"Drone1": {"VehicleType": "SimpleFlight", "AutoCreate": True,
+                                    "Sensors": {"Lidar1": lidar}}}}
+
+home = Path.home()
+folders = [home / "Documents", home / "OneDrive" / "Documents", home / "OneDrive" / "문서"]
+found = [f / "AirSim" for f in folders if (f / "AirSim" / "settings.json").exists()]
+for folder in found or [home / "Documents" / "AirSim"]:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "settings.json"
+    if path.exists():
+        shutil.copy(path, folder / "settings_old.json")     # 원래 설정 보관
+    path.write_text(json.dumps(settings, indent=2))
+    print("저장:", path)
+
+# 문서 폴더 경로에 한글이 있으면 AirSim이 설정을 못 읽으므로 엔진 폴더에도 저장한다 (AirSim이 먼저 읽는 위치)
+engine = Path(r"C:\UE_4.27\Engine\Binaries\Win64")
+if engine.exists():
+    path = engine / "settings.json"
+    path.write_text(json.dumps(settings, indent=2))
+    print("저장:", path)
