@@ -1,7 +1,8 @@
 """학습에 쓰는 참조 행동 a*. 행동은 [전진, 회전]이고 -1~1이다 (2D라서 상하는 없다). 여러 드론을 한꺼번에 계산한다.
 
   distance  기준 논문(arXiv 2502.20326, VI-A)의 식. 장애물이 1 m 안에 들어오면 속도와 상관없이 물러난다.
-  velocity  이 연구. 다가가는 속도로 제동 거리를 계산해, 빠를수록 먼 곳에서 속도를 줄이고 방향을 튼다.
+  velocity  비교용. 다가가는 속도로 제동 거리를 계산해, 빠를수록 먼 곳에서 속도를 줄이고 방향을 튼다.
+  potential 이 연구. 제동 거리를 포텐셜 함수 안에 넣는다. U = 1/2 eta (1/rho - 1/d0)^2, rho = d - (v tau + v^2/2a)
 
 입력 (N: 드론 수, K: 장애물 수)
   goal   (N,)    목표 방향 (rad, 왼쪽이 +)
@@ -44,4 +45,17 @@ def velocity_reference(goal, d, side, speed, top):
     return np.stack([np.clip(move, -1, 1), np.clip((1 - w) * turn + w * turn_away(where), -1, 1)], 1)
 
 
-REFERENCES = {"distance": distance_reference, "velocity": velocity_reference}
+def potential_reference(goal, d, side, speed, top, eta=1.0, d0=D_STOP):
+    """멈춘 뒤 남는 거리로 만든 포텐셜의 힘과 목표가 당기는 힘을 합쳐, 그 방향으로 간다."""
+    n = np.stack([np.cos(side), np.sin(side)], 2)                  # 장애물 방향
+    v = np.maximum((speed[:, None] * n).sum(2), 0)                 # 다가가는 속도
+    rho = np.maximum(d - (v * TAU + v ** 2 / (2 * A_BRAKE)), 0.3)  # 멈춘 뒤 남는 거리
+    f = np.where(rho < d0, eta * (1 / rho - 1 / d0) / rho ** 2, 0)
+    f = np.minimum(f, 2.0)                                         # 힘의 상한
+    pull = np.stack([np.cos(goal), np.sin(goal)], 1)
+    F = pull - (f[..., None] * n).sum(1)
+    angle, size = np.arctan2(F[:, 1], F[:, 0]), np.minimum(np.linalg.norm(F, axis=1), 1)
+    return np.stack([np.clip(size * np.cos(angle), -0.5, 1), np.clip(3 * angle / np.pi, -1, 1)], 1)
+
+
+REFERENCES = {"distance": distance_reference, "velocity": velocity_reference, "potential": potential_reference}

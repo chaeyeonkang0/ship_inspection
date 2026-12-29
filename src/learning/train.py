@@ -169,7 +169,7 @@ def report():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, axes = plt.subplots(2, 3, figsize=(13, 6.5), sharey="row")
-    methods, colors = ("none", "bc", "ddpg", "td3"), {"distance": "#f47230", "velocity": "#257de0", "none": "#8a8a8a"}
+    methods, colors = ("none", "bc", "ddpg", "td3"), {"distance": "#f47230", "velocity": "#257de0", "potential": "#00b894", "none": "#8a8a8a"}
     refs = [r for r in colors if any(k[1] == r for k in bars)]
     width = 0.8 / len(refs)
     for col, top in enumerate(TOPS):
