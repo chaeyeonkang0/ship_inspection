@@ -117,7 +117,7 @@ GAT는 드론과 목표를 점으로, 그 사이 거리를 선으로 그린 그�
 |---|---|
 | 드론 | **4 kg, 폭 1.0 m, 13인치 프로펠러** 쿼드콥터. 지금 1대, 목표 2대. 중심에서 약 0.5 m 안에 물체가 들어오면 부딪힌다 |
 | 라이다 | **16채널** (Velodyne Puck과 같은 채널 수), 옆 360°, 위아래 ±15°, 100 m, 초당 10바퀴, 약 10만 점 |
-| 고도 측정 | 아래쪽 몸체의 **RealSense D455** 깊이 (424 × 240). 다섯 곳의 가운뎃값을 쓰고, 기압계의 높이 변화와 0.8 m 넘게 다르면 바닥이 아닌 물체로 보고 고친다. 레이저 거리 센서는 쓰지 않는다 |
+| 고도 측정 | 아래쪽 몸체의 **RealSense D455** 깊이 (424 × 240). 다섯 곳의 가운뎃값을 쓰고, IMU로 계산한 높이보다 0.2 m 넘게 낮으면 바닥이 아닌 물체로 보고 고친다. 레이저 거리 센서는 쓰지 않는다 |
 | 확인용 카메라 | **RealSense D455 2대**, 가로 87°, 컬러 + 깊이. 앞(정면, 컬러 848 × 480)과 아래쪽 몸체(바로 밑, 컬러 1280 × 720). 조명이 없어 보강재 아랫면은 찍지 못한다 |
 | 점검률 계산 | 80° × 60° 시야각으로 가정. 앞 카메라의 실제 영상으로 바꿀 예정 |
 | 최고 속도 | **1.0 m/s, 상하 ±0.3 m/s** |
@@ -317,7 +317,7 @@ velocity, combined, multi는 힘을 만드는 고전 APF가 아니라 **허용 �
 | 단계 | MUSSOL-3D | 이 프로젝트 |
 |---|---|---|
 | 라이다 | 64채널, 위아래 ±22.5° | 16채널, ±15° (Cooperative UAVs의 드론) |
-| 위치 추정 | LiODOM. 설계도 없이 추정하고, IMU와 고도로 첫 추측을 고침 | 라이다를 CAD에 정합하고 고도 센서를 씀 |
+| 위치 추정 | LiODOM. 설계도 없이 추정하고, IMU와 고도로 첫 추측을 고침 | 이 복셀맵은 라이다를 CAD에 정합. LiODOM은 저장된 기록에서 [시험함](docs/specs.md#위치-추정-liodom) |
 | 비행 후 보정 | 만들던 메시에 ICP로 다시 맞춤 | 하지 않음 (처음부터 CAD에 맞춤) |
 | 3D 복원 | Voxblox (TSDF), 복셀 0.15 m가 기본, 0.10 m도 시험 | 같은 방식을 직접 구현, 0.10 m |
 | 메시 다듬기 | 200면보다 작은 조각 지우기, 100모서리보다 작은 구멍 메우기, 매끄럽게, 색 | 같음 (PyMeshLab) |
@@ -591,7 +591,8 @@ cd c:\dev\ship_inspection
 |---|---|
 | 작업 분배 비교 기준 | `python -m src.allocation.tasks` |
 | 점검 계획 그림 | `python -m src.inspection.auto_inspect 1 --plan` |
-| SLAM 오차 재기 | `python -m src.localization.icp data/slam/<폴더>` |
+| SLAM 오차 재기 (CAD 정합) | `python -m src.localization.icp data/slam/<폴더>` |
+| LiODOM 오차 재기 (CAD 없이) | `python -m src.localization.liodom data/slam/<폴더>` |
 | 복셀맵 만들기 | `python -m src.mapping.voxel_map --show` |
 | 복셀맵 입체 그림 | `python -m src.mapping.voxel_view` |
 | 복셀맵을 언리얼 레벨로 | `python -m src.mapping.voxel_to_unreal` |
@@ -621,7 +622,7 @@ src/
   simulator/    센서 설정(settings), 장애물(obstacles, add_obstacles)
   sensors/      스캔 저장(scanner), 자동 스캔(auto_scan)
   mapping/      복셀맵(voxel_map), 그림(voxel_view), 언리얼로(voxel_to_unreal), 거리 읽기(distance_map)
-  localization/ 라이다 위치 추정(icp), 비행 중 SLAM(online)
+  localization/ 라이다 위치 추정(icp, liodom), 고도 채점(height_check), 비행 중 SLAM(online)
   allocation/   벽을 드론에 나누는 문제와 비교 기준(tasks)
   planning/     CAD 지도와 경로 탐색(cad), 벽 점검 경로와 점검률(sweep)
   learning/     2D 학습 환경(tank_env), TD3·DDPG·모방 학습(train), AirSim 비행(fly)

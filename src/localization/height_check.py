@@ -1,4 +1,4 @@
-"""아래 D455의 깊이로 잰 높이의 오차를 잰다: 그대로 쓸 때와, 기압계로 튀는 값을 잡을 때. 언리얼 없이 저장된 기록을 쓴다.
+"""아래 D455의 깊이로 잰 높이의 오차를 잰다: 그대로 쓸 때와, IMU의 상하 움직임으로 튀는 값을 잡을 때. 언리얼 없이 저장된 기록을 쓴다.
 
   python -m src.localization.height_check [data/slam/폴더명]      auto_scan --dense --depth 기록을 쓴다
 
@@ -7,7 +7,7 @@
 import sys
 from pathlib import Path
 import numpy as np
-from src.mapping.fuse_depth import BASE, DISPARITY, FOCAL, LIDAR, between, depth_images
+from src.mapping.fuse_depth import BASE, DISPARITY, FOCAL, LIDAR, between
 from src.sensors.depth import UNDER, Level, below
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,19 +17,31 @@ def main():
     folders = [Path(sys.argv[1])] if len(sys.argv) > 1 else sorted({p.parent for p in (ROOT / "data" / "slam").glob("*/depth_*.npz")})
     if not folders:
         sys.exit("깊이 기록이 없습니다. python -m src.sensors.auto_scan 1 --dense --depth를 먼저 실행하세요.")
-    source, rng, rows, level = folders[-1].resolve(), np.random.default_rng(0), [], Level()
+    source, rows, level = folders[-1].resolve(), [], Level()
     with np.load(source / "frames.npz") as d:
-        poses, stamps, baro = d["poses"], d["stamps"], d["barometer"]
-    tall = lambda T: (T @ np.r_[-LIDAR, 1])[2]           # 드론 중심의 실제 높이
-    for name, t, z in depth_images(source):
-        T = between(poses, stamps, t) if name == "down" else None
-        if T is None:
-            continue
-        z = z + rng.normal(size=z.shape) * z ** 2 * DISPARITY / (FOCAL * BASE)
-        rows.append((t, tall(T), below(z) + UNDER, level.update(below(z), np.interp(t, stamps, baro))))
+        poses, stamps = d["poses"], d["stamps"]
+    parts = {k: [] for k in ("level_stamps", "level", "imu_stamps", "imu")}
+    for file in sorted(source.glob("depth_*.npz")):
+        with np.load(file) as d:
+            if "imu" not in d.files:
+                sys.exit("IMU가 없는 예전 기록입니다. auto_scan 1 --dense --depth로 다시 기록하세요.")
+            for k in parts:
+                parts[k].append(d[k])
+    parts = {k: np.concatenate(v) for k, v in parts.items()}
+    rng, k = np.random.default_rng(0), 0                 # D455의 잡음: 다섯 곳의 가운뎃값이라 한 픽셀보다 작다
+    noise = lambda z: z + rng.normal() * z ** 2 * DISPARITY / (FOCAL * BASE) / 3
+    for t, distance in zip(parts["level_stamps"], parts["level"]):
+        while k < len(parts["imu_stamps"]) and parts["imu_stamps"][k] <= t:
+            level.imu(parts["imu_stamps"][k], parts["imu"][k, :3], parts["imu"][k, 3:])
+            k += 1
+        distance = noise(distance)
+        level.camera(t, distance)
+        T = between(poses, stamps, t)
+        if T is not None:
+            rows.append((t, (T @ np.r_[-LIDAR, 1])[2], distance + UNDER, level.height))
     r = np.array(rows)
-    lines = [f"아래 카메라 영상 {len(r)}장", "", "| 방법 | 보통 오차 (가운뎃값) | RMSE | 최대 | 0.3 m 넘게 틀린 횟수 |", "|---|---|---|---|---|"]
-    for title, m in zip(("아래 D455 그대로", "**아래 D455 + 기압계로 튀는 값 잡기**"), r[:, 2:].T):
+    lines = [f"고도용 카메라 영상 {len(r)}장", "", "| 방법 | 보통 오차 (가운뎃값) | RMSE | 최대 | 0.3 m 넘게 틀린 횟수 |", "|---|---|---|---|---|"]
+    for title, m in zip(("아래 D455 그대로", "**아래 D455 + IMU로 튀는 값 잡기**"), r[:, 2:].T):
         e = np.abs(m - r[:, 1])
         lines.append(f"| {title} | {np.median(e) * 100:.1f} cm | {np.sqrt((e ** 2).mean()) * 100:.1f} cm | {e.max() * 100:.0f} cm | {(e > 0.3).sum()} |")
     out = ROOT / "results" / "fusion" / source.name

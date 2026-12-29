@@ -49,6 +49,7 @@ class Scanner:
         self.c, self.dense = c, dense
         self.altimeter = None            # 촘촘한 기록에서 고도를 재는 DepthAltimeter (auto_scan.py가 넣는다)
         self.turn = 0.0                  # 날면서 도는 빠르기 (도/초). 깊이 카메라로 사방을 볼 때 쓴다
+        self.gain = 0.8                  # 목표까지 남은 거리에 곱해 속도를 정한다. 작을수록 일찍 감속해 덜 지나친다
         ship = c.simGetObjectPose(SHIP).position.to_numpy_array()
         # 드론 좌표(state, 라이다)의 원점은 맵 원점과 다르다. 그 차이를 재서 보정한다
         shift = c.simGetObjectPose(NAME).position.to_numpy_array() - state(c)[0]
@@ -125,7 +126,7 @@ class Scanner:
             dist = np.linalg.norm(error)
             if dist < tol and np.linalg.norm(v) < 0.6:
                 return
-            cmd = limit(error * 0.8) * FLIP
+            cmd = limit(error * self.gain) * FLIP
             self.c.moveByVelocityAsync(*map(float, cmd), 0.5, yaw_mode=airsim.YawMode(True, self.turn), vehicle_name=NAME)
             if self.c.simGetCollisionInfo(NAME).time_stamp != self.hit_time:
                 raise RuntimeError(f"충돌: 위치 {self.position().round(2)}")

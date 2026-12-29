@@ -6,8 +6,11 @@ airsim 파이썬 클라이언트의 simGetImages는 848x480 깊이 한 장에 �
 import os
 import select
 import socket
+import multiprocessing
 import threading
 import time
+from collections import deque
+import cv2
 import msgpack
 import numpy as np
 from src.sensors.scanner import NAME
@@ -55,8 +58,12 @@ class DepthCamera:
 
 
 UNDER = 0.1                              # 드론 중심에서 고도용 카메라까지 (m)
-JUMP = 0.8                               # 카메라 고도가 기압계의 상하 움직임과 이보다 다르면 밑의 물체가 바뀐 것으로 본다 (m)
-
+JUMP = 0.2                               # 카메라 거리의 변화가 IMU의 상하 움직임과 이보다 다르면 밑의 물체가 바뀐 것으로 본다 (m)
+ALPHA, BETA = 0.7, 0.25                  # 카메라와 다를 때 높이, 상하 속도를 고치는 비율
+FASTEST = 0.6                            # 드론이 낼 수 있는 상하 속도의 한계 (m/s). 명령은 0.3까지만 준다
+STEADY = 0.1                             # 카메라로 잰 속도가 두 번 연달아 이 안으로 같으면 일정한 속도로 본다 (m/s)
+LEVELING = 0.5                           # 가속도(중력)로 기울기를 고치는 빠르기 (1/초)
+FLIP = np.array([1.0, -1.0, -1.0])       # 몸체 (앞, 오른쪽, 아래) -> (앞, 왼쪽, 위)
 
 def below(depth):
     """아래 카메라에서 밑의 표면까지 거리: 다섯 곳(가운데와 네 귀퉁이 쪽)의 가운뎃값들의 가운뎃값 (Cooperative UAVs VII-B)."""
@@ -67,47 +74,145 @@ def below(depth):
 
 
 class Level:
-    """바닥에서 드론 중심까지의 높이. 보강재나 배관 위를 지나 거리가 갑자기 바뀌어도 높이가 튀지 않게 한다.
+    """바닥에서 드론 중심까지의 높이. 아래 카메라의 깊이와 IMU를 합친다 (Cooperative UAVs VII-B의 상보 필터).
 
-    Cooperative UAVs VII-B의 방식: 상하 움직임과 맞지 않게 거리가 바뀌면 바닥이 아닌 것으로 보고 그 차이를 더해 준다.
-    논문은 IMU의 상하 속도와 비교하고, 여기서는 기압계의 높이 변화와 비교한다."""
+    IMU: 가속도와 회전 속도를 쌓아 상하 속도와 그 사이의 높이를 구한다. 혼자 두면 오차가 쌓이므로 카메라로 계속 고친다.
+    카메라: 거리의 변화가 IMU의 상하 움직임과 맞으면 그 값을 믿는다. 크게 다르면 보강재나 배관 위로 온 것으로 보고 그 차이를 더해 준다.
+    카메라 거리가 드론이 낼 수 있는 일정한 속도로 계속 변하면, 물체가 아니라 IMU의 속도가 틀린 것으로 보고 되돌린다.
+    논문에 없는 값(JUMP부터 LEVELING까지)은 이 프로젝트에서 정했다."""
 
     def __init__(self):
-        self.height, self.shift = None, 0.0
+        self.height, self.speed, self.shift = None, 0.0, 0.0
+        self.R, self.time, self.seen, self.past = np.diag(FLIP), None, None, deque(maxlen=2000)
+        self.last, self.raw, self.doubt = None, None, None
 
-    def update(self, distance, baro):
+    def imu(self, stamp, force, turn):
+        """stamp: ns, force: 가속도계 값 (m/s2), turn: 회전 속도 (rad/s). 몸체 좌표"""
+        dt = 0.0 if self.time is None else (stamp - self.time) / 1e9
+        if self.time is not None and dt <= 0:
+            return
+        force, turn = np.asarray(force, float), np.asarray(turn, float)
+        self.time, (force_before, turn_before) = stamp, self.last or (force, turn)
+        self.last = force, turn
+        if self.height is None or dt > 0.5:              # 시작 전이거나 오래 끊겼으면 이어 붙이지 않는다
+            return
+        force, turn = (force + force_before) / 2, (turn + turn_before) / 2      # 띄엄띄엄 읽히므로 두 값의 평균을 쓴다
+        self.R = self.R @ cv2.Rodrigues(turn * dt)[0]
+        up = self.R @ force
+        tilt = np.cross(up / max(np.linalg.norm(up), 1e-6), (0.0, 0.0, 1.0))
+        self.R = cv2.Rodrigues(tilt * LEVELING * dt)[0] @ self.R
+        a = up[2] - 9.81
+        self.height += self.speed * dt + a * dt ** 2 / 2
+        self.speed = float(np.clip(self.speed + a * dt, -FASTEST, FASTEST))
+        self.past.append((stamp, self.height))
+
+    def camera(self, stamp, distance):
+        """stamp: 찍은 시각 ns, distance: 아래 카메라에서 밑의 표면까지 (m)"""
         raw = distance + UNDER
-        guess = raw if self.height is None else self.height + baro - self.baro
-        if abs(raw - guess) < JUMP:
-            self.height, self.shift = raw, 0.0           # 바닥이 보인다
-        elif self.shift and abs(raw + self.shift - guess) < JUMP:
-            self.height = raw + self.shift               # 아직 같은 물체 위
+        if self.height is None:
+            self.height, self.seen, self.raw = raw, stamp, raw
+            return
+        guess = self.height
+        if self.past:                                    # 영상은 늦게 오므로 찍은 순간의 높이와 비교한다
+            t, h = np.array(self.past).T
+            guess = np.interp(stamp, t, h)
+        rate, before, self.raw = (raw - self.raw) / max((stamp - self.seen) / 1e9, 0.05), self.shift, raw
+        if raw <= guess - JUMP and not (self.shift and abs(raw + self.shift - guess) < JUMP):
+            if self.doubt and abs(rate) < FASTEST and abs(rate - self.doubt[1]) < STEADY:
+                self.shift, self.speed, self.doubt = self.doubt[0], rate, None       # 물체가 아니라 IMU가 틀렸다
+                late = raw + self.shift + rate * ((self.time or stamp) - stamp) / 1e9
+                self.height, self.seen = late, stamp
+                self.past = deque([(stamp, raw + self.shift), (max(self.time or stamp, stamp + 1), late)], maxlen=2000)
+                return
+            self.doubt = (self.doubt[0] if self.doubt else before, rate)
         else:
-            self.height, self.shift = guess, guess - raw
-        self.baro = baro
-        return self.height
+            self.doubt = None
+        if raw > guess - JUMP:
+            self.shift = 0.0                             # 바닥이 보인다. 바닥보다 깊은 곳은 없으므로 더 멀게 재면 추정이 낮은 것이다
+        elif not (self.shift and abs(raw + self.shift - guess) < JUMP):
+            self.shift = guess - raw                     # 밑의 물체가 바뀌었다
+        gap = raw + self.shift - guess
+        alpha = 1.0 if gap > JUMP else ALPHA             # 많이 낮았으면 바로 올리고, 속도는 건드리지 않는다
+        self.height += alpha * gap
+        if gap <= JUMP:
+            self.speed += BETA * gap / max((stamp - self.seen) / 1e9, 0.2)
+        self.past = deque(((t, h + alpha * gap) for t, h in self.past), maxlen=2000)
+        self.seen = stamp
+
+
+def imu_values(answer):
+    """getImuData의 답 -> (시각 ns, 가속도, 회전 속도)"""
+    return answer["time_stamp"], *(np.array([answer[k][a + "_val"] for a in "xyz"]) for k in ("linear_acceleration", "angular_velocity"))
+
+
+def read_imu(pipe, port):
+    """IMU만 읽는 프로세스. 비행 프로그램이 라이다를 푸는 동안 밀리면 순간적으로 튄 값을 길게 쌓게 되므로 따로 돈다."""
+    link, batch, last, sent = DepthCamera(port), [], 0, time.time()
+    try:
+        while not pipe.poll():
+            sample = imu_values(link.call("getImuData", "", NAME))
+            if sample[0] != last:
+                last = sample[0]
+                batch.append(sample)
+            if batch and time.time() - sent > 0.02:
+                pipe.send(batch)
+                batch, sent = [], time.time()
+    except (EOFError, OSError):
+        pass
 
 
 class DepthAltimeter(threading.Thread):
     """고도용 카메라(Height)의 깊이로 고도를 계속 잰다. 비행과 라이다를 막지 않게 따로 돈다. 바닥 근처에서 시작해야 한다.
 
     distance  카메라에서 바로 밑 표면까지 (m). 물체 위면 물체까지      height  바닥에서 드론 중심까지 (m)
-    record=True면 앞, 아래 카메라의 깊이도 RECORD초마다 모아 둔다."""
+    IMU는 별도 프로세스가 읽어 보낸다. record=True면 앞, 아래 카메라의 깊이도 RECORD초마다 모아 둔다."""
     REST, RECORD, STEP = 0.15, 1.5, 4                    # 쉬는 시간, 기록 간격 (초), 기록할 때 남기는 픽셀 간격
 
     def __init__(self, record=False):
         super().__init__(daemon=True)
         self.camera, self.level, self.record = DepthCamera(), Level(), record
         self.images, self.times, self.lock, self.count = [], [], threading.Lock(), 0
-        self.running, self.error, self.saved = True, None, 0.0
+        self.running, self.error, self.saved, self.log, self.moves = True, None, 0.0, [], []
+        self.pipe, end = multiprocessing.Pipe()
+        self.reader = multiprocessing.Process(target=read_imu, args=(end, int(os.environ.get("AIRSIM_PORT", 41451))), daemon=True)
+        self.reader.start()
+        if not self.pipe.poll(20):
+            raise RuntimeError("IMU를 읽지 못했습니다.")
+        self.felt = time.time()
         self.measure()
+        self.feeler = threading.Thread(target=self.feel, daemon=True)
+        self.feeler.start()
         self.start()
+
+    @property
+    def height(self):
+        return self.level.height
+
+    def feel(self):
+        """IMU를 계속 읽어 카메라 영상 사이의 높이를 잇는다."""
+        try:
+            while self.running:
+                if not self.pipe.poll(0.1):
+                    if time.time() - self.felt > 5:
+                        raise RuntimeError("IMU가 5초 넘게 오지 않음")
+                    continue
+                batch, self.felt = self.pipe.recv(), time.time()
+                with self.lock:
+                    for sample in batch:
+                        self.level.imu(*sample)
+                        if self.record:
+                            self.moves.append((sample[0], *sample[1], *sample[2]))
+        except Exception as e:
+            self.error = e
 
     def measure(self):
         both = self.record and time.time() - self.saved > self.RECORD
         depth = self.camera.read(*(("Front", "Down", "Height") if both else ("Height",)))
         self.distance = below(depth[-1])
-        self.height = self.level.update(self.distance, self.camera.call("getBarometerData", "", NAME)["altitude"])
+        with self.lock:
+            self.level.camera(self.camera.stamps[-1], self.distance)
+            if self.record:
+                self.log.append((self.camera.stamps[-1], self.distance))
         self.count, self.seen = self.count + 1, time.time()
         if both:
             half, self.saved = self.STEP // 2, time.time()
@@ -132,10 +237,19 @@ class DepthAltimeter(threading.Thread):
     def save(self, path):
         with self.lock:
             images, times, self.images, self.times = self.images, self.times, [], []
+            log, moves, self.log, self.moves = self.log, self.moves, [], []
         if images:
-            np.savez_compressed(path, front=np.array([i[0] for i in images]), down=np.array([i[1] for i in images]), stamps=np.array(times))
+            np.savez_compressed(path, front=np.array([i[0] for i in images]), down=np.array([i[1] for i in images]), stamps=np.array(times),
+                                level_stamps=np.array([x[0] for x in log]), level=np.array([x[1] for x in log]),
+                                imu_stamps=np.array([x[0] for x in moves]), imu=np.array([x[1:] for x in moves]))
         return len(images)
 
     def stop(self):
         self.running = False
+        try:
+            self.pipe.send("stop")
+        except OSError:                                  # 이미 끝났다
+            pass
         self.join(20)
+        self.feeler.join(5)
+        self.reader.join(5)

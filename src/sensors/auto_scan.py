@@ -46,7 +46,8 @@ def main():
         c.takeoffAsync(vehicle_name=NAME).join()
     s, n = Scanner(c, dense), 0
     eyes = s.altimeter = DepthAltimeter(record=depth) if dense else None
-    s.turn = TURN if depth else 0.0
+    if depth:
+        s.turn, s.gain = TURN, 0.5                  # 모서리를 지나쳐 옆 물체에 닿지 않게 일찍 감속한다
     try:
         x, y, _ = s.position()
         s.go((x, y, DOOR), record=False)            # 어느 구획에 있든 통로 높이로 올라가
@@ -64,6 +65,8 @@ def main():
     except (KeyboardInterrupt, RuntimeError) as e:
         print("중단:", e or "사용자가 멈춤")
         s.save(out / f"comp_{n}_partial.npz", n)
+        if depth:
+            eyes.save(out / f"depth_{n}.npz")
     if eyes:
         eyes.stop()
     print("착륙 중...")

@@ -12,7 +12,7 @@ import sys
 import time
 import cv2
 import numpy as np
-from src.sensors.depth import DEPTH, FAR, NEAR, DepthCamera, Level, below
+from src.sensors.depth import DEPTH, FAR, NEAR, DepthAltimeter, DepthCamera
 from src.sensors.scanner import NAME, ROOT
 
 SIZE = (640, 360)
@@ -55,10 +55,10 @@ def lidar(points):
     return np.vstack(views)
 
 
-def shot(camera, level):
-    """카메라 네 장과 고도 영상을 같은 순간에 받고, 라이다 한 장을 더해 붙인다."""
+def shot(camera, altimeter):
+    """카메라 네 장을 같은 순간에 받고, 라이다 한 장을 더해 붙인다."""
     ask = [{"camera_name": n, "image_type": t, "pixels_as_float": t == DEPTH, "compress": t != DEPTH}
-           for n, t in (("Front", 0), ("Down", 0), ("Front", DEPTH), ("Down", DEPTH), ("Height", DEPTH))]
+           for n, t in (("Front", 0), ("Down", 0), ("Front", DEPTH), ("Down", DEPTH))]
     began = time.time()
     answer = camera.call("simGetImages", ask, NAME, False)
     photos = []
@@ -67,12 +67,11 @@ def shot(camera, level):
         raw = raw.encode("latin1") if isinstance(raw, str) else bytes(raw)
         photos.append(label(cv2.resize(cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR), SIZE), f"{name} RGB"))
     depth = [np.asarray(r["image_data_float"], np.float32).reshape(r["height"], r["width"]) for r in answer[2:]]
-    height = level.update(below(depth[2]), camera.call("getBarometerData", "", NAME)["altitude"])
     view = np.vstack([np.hstack(photos), np.hstack([paint(d, n) for d, n in zip(depth, ("Front", "Down"))])])
     points = np.array(camera.call("getLidarData", "Lidar1", NAME)["point_cloud"], np.float32)
     view = np.hstack([view, lidar(points.reshape(-1, 3) if len(points) >= 3 else np.zeros((0, 3), np.float32))])
     bar = np.zeros((36, view.shape[1], 3), np.uint8)
-    return np.vstack([label(bar, f"height {height:.2f} m   {time.time() - began:.2f} s per view")[:36], view])
+    return np.vstack([label(bar, f"height {altimeter.check().height:.2f} m   {time.time() - began:.2f} s per view")[:36], view])
 
 
 def save(view):
@@ -83,13 +82,13 @@ def save(view):
 
 
 def main():
-    camera, level = DepthCamera(), Level()
+    camera, altimeter = DepthCamera(), DepthAltimeter()
     if "--save" in sys.argv:
-        save(shot(camera, level))
+        save(shot(camera, altimeter))
         return
     cv2.namedWindow(TITLE, cv2.WINDOW_NORMAL)
     while True:
-        view = shot(camera, level)
+        view = shot(camera, altimeter)
         cv2.imshow(TITLE, view)
         key = cv2.waitKey(100) & 0xFF
         if key == ord("s"):
