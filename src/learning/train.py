@@ -3,13 +3,16 @@
   python -m src.learning.train --hours 8         시간 안에 되는 만큼 전부 (밤새 돌리기). 다시 실행하면 이어서 한다
   python -m src.learning.train td3 velocity 0    하나만: 방법(td3 | ddpg | bc), 참조 행동(distance | velocity), 시드
   python -m src.learning.train report            모은 결과를 표와 그림으로
+  python -m src.learning.train export            신경망을 fly.py가 읽는 .npz로 바꾼다
 
   ddpg  critic 1개, 매번 actor 갱신, 목표 행동에 잡음 없음
   td3   critic 2개 중 작은 값, 2번에 1번 actor 갱신, 목표 행동에 잡음
   bc    강화학습 없이 a*를 그대로 따라 배우는 모방 학습
 보상은 1 - sum((a - a*)^2) (-1.5~1), 도착 +2, 충돌 -2.
 --progress를 붙이면 목표에 가까워진 만큼 점수를 주는 보상으로 바꾼다 (a*는 약하게만 참고, none은 a* 없음).
-  결과는 results/learning_progress/. 관측, 환경, 신경망, 학습량은 모두 같다.
+  결과는 results/learning_progress/.
+--slow를 붙이면 a* 네 가지(potential 포함)를 비교한다. 모든 a*에 목표 근처 감속을 똑같이 넣고, 보상은 기준 논문과 같다.
+  결과는 results/learning_slow/. 관측, 환경, 신경망, 학습량은 모두 같다.
 결과: results/learning/<방법>_<참조>_<시드>.json, 신경망은 data/learning/
 """
 import argparse
@@ -28,8 +31,10 @@ from src.control.reference_action import REFERENCES
 from src.learning.tank_env import ACT, OBS, TankEnv, evaluate
 
 ROOT = Path(__file__).resolve().parents[2]
-PROGRESS = "--progress" in sys.argv
-OUT, NETS = (ROOT / top / ("learning_progress" if PROGRESS else "learning") for top in ("results", "data"))
+PROGRESS, SLOW = "--progress" in sys.argv, "--slow" in sys.argv
+FLAGS = ["--progress"] * PROGRESS + ["--slow"] * SLOW
+REFS = tuple(REFERENCES) if SLOW else ("distance", "velocity")
+OUT, NETS = (ROOT / top / ("learning" + "_progress" * PROGRESS + "_slow" * SLOW) for top in ("results", "data"))
 ENVS, UPDATES, BATCH = 64, 16, 256       # 동시에 도는 환경, 한 걸음마다 갱신 횟수, 한 번에 배우는 경험 수
 STEPS = 12000                            # 한 걸음에 경험 64개 -> 경험 77만 개, 갱신 19만 번
 WARMUP, MEMORY = 200, 500_000
@@ -86,7 +91,7 @@ class Learner:
 def train(method, reference, seed, steps=STEPS):
     torch.set_num_threads(1)
     torch.manual_seed(seed)
-    rng, env, me = np.random.default_rng(seed), TankEnv(ENVS, reference, seed, progress=PROGRESS), Learner(method)
+    rng, env, me = np.random.default_rng(seed), TankEnv(ENVS, reference, seed, progress=PROGRESS, slow=SLOW), Learner(method)
     shapes = dict(o=OBS, a=ACT, r=0, o2=OBS, done=0, advice=ACT)
     size = min(MEMORY, steps * ENVS)
     memory = {k: torch.zeros((size, n) if n else size) for k, n in shapes.items()}
@@ -123,7 +128,7 @@ def run_alone(job):
     """학습 하나를 별도 프로그램으로 돌린다. 하나가 메모리 부족 등으로 죽어도 나머지는 계속된다."""
     name = "_".join(map(str, job))
     for _ in range(2):                           # 실패하면 한 번 더
-        p = subprocess.run([sys.executable, "-m", "src.learning.train", *map(str, job), *(["--progress"] if PROGRESS else [])], cwd=ROOT, capture_output=True,
+        p = subprocess.run([sys.executable, "-m", "src.learning.train", *map(str, job), *FLAGS], cwd=ROOT, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8", "OMP_NUM_THREADS": "1"})
         if p.returncode == 0:
             return json.loads((OUT / f"{name}.json").read_text(encoding="utf-8"))
@@ -146,7 +151,7 @@ def report():
              "|---|---|---|---|---|---|---|---|---|---|"]
     keys, bars = ("arrive", "crash", "stuck", "time", "nearest", "shakes"), {}
     for method in ("none", "bc", "ddpg", "td3"):
-        for ref in (*REFERENCES, "none"):
+        for ref in (*REFS, "none"):
             if (method, ref) == ("none", "none"):
                 continue
             group = [r["final"] for r in runs if (r["method"], r["reference"]) == (method, ref)]
@@ -154,7 +159,7 @@ def report():
                 def act(env, obs):
                     env.reference = REFERENCES[ref]
                     return env.advice()
-                group = [{str(t): evaluate(act, t) for t in TOPS}]
+                group = [{str(t): evaluate(act, t, slow=SLOW) for t in TOPS}]
             for top in TOPS if group else ():
                 x = np.array([[g[str(top)][k] for k in keys] for g in group], float)
                 m, s = np.nanmean(x, 0), np.nanstd(x, 0, ddof=1) if len(x) > 1 else np.zeros(len(keys))
@@ -169,7 +174,7 @@ def report():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, axes = plt.subplots(2, 3, figsize=(13, 6.5), sharey="row")
-    methods, colors = ("none", "bc", "ddpg", "td3"), {"distance": "#f47230", "velocity": "#257de0", "none": "#8a8a8a"}
+    methods, colors = [m for m in ("none", "bc", "ddpg", "td3") if any(k[0] == m for k in bars)], {"distance": "#f47230", "velocity": "#257de0", "potential": "#00a37a", "potential_static": "#c9a227", "none": "#8a8a8a"}
     refs = [r for r in colors if any(k[1] == r for k in bars)]
     width = 0.8 / len(refs)
     for col, top in enumerate(TOPS):
@@ -178,8 +183,8 @@ def report():
             for j, ref in enumerate(refs):
                 have = [i for i, m in enumerate(methods) if (m, ref, top) in bars]
                 ax.bar([i + width * (j - (len(refs) - 1) / 2) for i in have], [bars[methods[i], ref, top][0][row] for i in have], width * 0.95, color=colors[ref],
-                       yerr=[bars[methods[i], ref, top][1][row] for i in have], capsize=3, label=f"{ref} a*")
-            ax.set_xticks(range(4), ("no learning", "imitation", "DDPG", "TD3"))
+                       yerr=[bars[methods[i], ref, top][1][row] for i in have], capsize=3, label=f"{ref} a*" if ref != "none" else "no a*")
+            ax.set_xticks(range(len(methods)), [dict(none="no learning", bc="imitation").get(m, m.upper()) for m in methods])
             ax.spines[["top", "right"]].set_visible(False)
             if row == 0:
                 ax.set_title(f"Top speed {top:g} m/s")
@@ -195,10 +200,15 @@ def main():
     ap.add_argument("job", nargs="*")
     ap.add_argument("--hours", type=float)
     ap.add_argument("--progress", action="store_true")
+    ap.add_argument("--slow", action="store_true")
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--workers", type=int, default=5)
     ap.add_argument("--steps", type=int, default=STEPS)
     a = ap.parse_args()
+    if a.job == ["export"]:
+        for f in NETS.glob("*.pt"):
+            np.savez(f.with_suffix(".npz"), **{k: v.numpy() for k, v in torch.load(f, weights_only=True).items()})
+        return print("변환 완료:", NETS)
     if a.job == ["report"]:
         return report()
     if a.job:
@@ -209,8 +219,9 @@ def main():
         sys.exit(__doc__)
     end = time.time() + a.hours * 3600
     jobs = [(m, r, s) for s in range(a.seeds) for m, r in
-            ([(m, r) for m in ("td3", "ddpg") for r in (*REFERENCES, "none")] if PROGRESS
-             else [(m, r) for m in ("td3", "ddpg", "bc") for r in REFERENCES])]
+            ([(m, r) for m in ("td3", "ddpg") for r in (*REFS, "none")] if PROGRESS
+             else [(m, r) for m in ("td3", "ddpg", "bc") for r in REFS])]
+    jobs.sort(key=lambda j: not j[1].startswith("potential"))        # 제안 방법과 그 비교 기준부터
     jobs = [j for j in jobs if not (OUT / f"{j[0]}_{j[1]}_{j[2]}.json").exists()]
     print(f"할 일 {len(jobs)}개, 동시에 {a.workers}개", flush=True)
     stay_awake()

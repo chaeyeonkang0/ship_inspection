@@ -1,7 +1,11 @@
 """학습에 쓰는 참조 행동 a*. 행동은 [전진, 회전]이고 -1~1이다 (2D라서 상하는 없다). 여러 드론을 한꺼번에 계산한다.
 
   distance  기준 논문(arXiv 2502.20326, VI-A)의 식. 장애물이 1 m 안에 들어오면 속도와 상관없이 물러난다.
-  velocity  이 연구. 다가가는 속도로 제동 거리를 계산해, 빠를수록 먼 곳에서 속도를 줄이고 방향을 튼다.
+  velocity  다가가는 속도로 제동 거리를 계산해 전진 속도를 제한한다. 포텐셜은 아니다.
+  potential 이 연구. 반발 포텐셜의 거리 d 자리에, 멈춘 뒤 남는 거리 rho를 넣는다. 미는 힘과 목표가 당기는 힘을 더한다.
+              rho = d - (v tau + v^2 / 2a),   U = eta/2 (1/rho - 1/d0)^2,   F = -dU/dd = eta (1/rho - 1/d0) / rho^2
+              v는 장애물 쪽으로 다가가는 드론의 속도이고, 미분할 때는 고정된 값으로 본다.
+  potential_static  potential에서 속도항만 뺀 것 (rho = d). 속도항의 효과를 재는 비교 기준.
 
 입력 (N: 드론 수, K: 장애물 수)
   goal   (N,)    목표 방향 (rad, 왼쪽이 +)
@@ -44,4 +48,21 @@ def velocity_reference(goal, d, side, speed, top):
     return np.stack([np.clip(move, -1, 1), np.clip((1 - w) * turn + w * turn_away(where), -1, 1)], 1)
 
 
-REFERENCES = {"distance": distance_reference, "velocity": velocity_reference}
+ETA, D0, RHO_MIN, F_MAX = 1.0, 1.0, 0.3, 2.0      # 미는 힘의 크기, 밀기 시작하는 거리 (m), rho의 최솟값 (m), 힘의 최댓값
+
+
+def potential_reference(goal, d, side, speed, top, moving=True):
+    closing = np.maximum(speed[:, :1] * np.cos(side) + speed[:, 1:] * np.sin(side), 0) * moving
+    rho = np.maximum(d - (closing * TAU + closing ** 2 / (2 * A_BRAKE)), RHO_MIN)
+    push = np.where(rho < D0, np.minimum(ETA * (1 / rho - 1 / D0) / rho ** 2, F_MAX), 0)
+    x, y = np.cos(goal) - (push * np.cos(side)).sum(1), np.sin(goal) - (push * np.sin(side)).sum(1)
+    way = np.arctan2(y, x)                               # 당기는 힘과 미는 힘을 합친 방향
+    return np.stack([np.clip(np.minimum(np.hypot(x, y), 1) * np.cos(way), -0.5, 1), np.clip(3 * way / np.pi, -1, 1)], 1)
+
+
+def potential_static_reference(goal, d, side, speed, top):
+    return potential_reference(goal, d, side, speed, top, moving=False)
+
+
+REFERENCES = {"distance": distance_reference, "velocity": velocity_reference,
+              "potential": potential_reference, "potential_static": potential_static_reference}

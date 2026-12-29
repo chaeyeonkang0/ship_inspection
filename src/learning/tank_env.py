@@ -25,8 +25,9 @@ def wrap(a):
 
 
 class TankEnv:
-    def __init__(self, count, reference="velocity", seed=0, top=None, progress=False):
+    def __init__(self, count, reference="velocity", seed=0, top=None, progress=False, slow=False):
         self.n, self.rng, self.fixed_top = count, np.random.default_rng(seed), top
+        self.slow = slow                         # 모든 a*에 똑같이 목표 근처 감속을 넣는다
         self.progress, self.guide = progress, 0.0 if reference == "none" else GUIDE
         self.reference = REFERENCES["velocity" if reference == "none" else reference]
         self.p, self.v, self.goal, self.last = (np.zeros((count, 2)) for _ in range(4))
@@ -104,7 +105,11 @@ class TankEnv:
     def advice(self):
         """지금 상태의 참조 행동 a*"""
         d, side = self.obstacles()
-        return self.reference(self.goal_angle()[0], d, side, self.body_speed(), self.top)
+        angle, dist = self.goal_angle()
+        a = self.reference(angle, d, side, self.body_speed(), self.top)
+        if self.slow:
+            a[:, 0] = np.minimum(a[:, 0], np.minimum(1, np.maximum(0.25, 0.9 * dist) / self.top))
+        return a
 
     def step(self, action, renew=True):
         """반환: 보상, 충돌, 시간 초과, 도착. renew면 도착한 드론에 새 목표를 준다 (끝내면 남은 보상을 잃어 도착을 피하게 된다)"""
@@ -130,9 +135,9 @@ class TankEnv:
         return reward, crash, (self.steps >= LIMIT) & ~crash, there
 
 
-def evaluate(act, top, trips=500, seed=12345):
+def evaluate(act, top, trips=500, seed=12345, slow=False):
     """같은 500개 문제를 한 번씩 난다. act(env, obs) -> 행동"""
-    env = TankEnv(trips, seed=seed, top=top)
+    env = TankEnv(trips, seed=seed, top=top, slow=slow)
     state, near, time, turns = np.zeros(trips, int), np.full(trips, np.inf), np.zeros(trips), np.zeros(trips)
     for _ in range(LIMIT):
         before = env.last[:, 0].copy()

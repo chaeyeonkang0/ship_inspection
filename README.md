@@ -2,6 +2,8 @@
 
 8구획 선박 탱크를 드론 여러 대가 스스로 나누어 점검하는 시뮬레이션이다. 언리얼 4.27과 AirSim을 쓰고 Windows에서 돌아간다.
 
+**APF를 쓰는 이유**: 자율주행의 목적은 목표까지 스스로 가는 것이고, APF는 그중 **부딪히지 않고 가는 방법을 가르치는 역할**이다. 여기에 속도를 넣는 이유는 빠르게 날 때도 **안전하게** 피하기 위해서다.
+
 **연구 질문**: 드론의 속도까지 고려해 회피하면 거리만 볼 때보다 안전한가? 그 회피를 TD3 학습의 참조 행동으로 쓰면 결과가 달라지는가? 드론 여러 대가 서로 피하며 일을 나눌 때도 되는가?
 
 - [시뮬레이션 한눈에 보기](#시뮬레이션-한눈에-보기) · [지금까지 된 것](#지금까지-된-것) · [앞으로 할 일](#앞으로-할-일) · [논문별로 참고할 것](#논문별로-참고할-것) · [실행 방법](#실행-방법) · [코드 설명](#코드-설명)
@@ -141,7 +143,9 @@ GAT는 드론과 목표를 점으로, 그 사이 거리를 선으로 그린 그�
 | 작업 분배 문제와 비교 기준 | 완료 | 벽 32개. 단순한 방법으로 3대일 때 17.5분 (이상적인 계산) |
 | 참조 행동 `a*` 두 가지 | 2D에서 완료 | 2 m/s에서 충돌률 거리 기반 24.8%, 속도 기반 0% (학습 없음) |
 | 비행 학습: 기준 논문의 보상 | 완료 (2D) | 60개 학습. 아래 표 |
-| 비행 학습: 목표에 가까워지면 점수를 주는 보상 | **학습 중** (2D) | 60개 |
+| 비행 학습: 목표에 가까워지면 점수를 주는 보상 | 완료 (2D) | 60개 학습. 2 m/s 도착 94~98%, 충돌 2~4% |
+| 비행 학습: 속도를 포텐셜 안에 넣은 `potential` | **진행 중** (2D) | `a*` 4가지, 120개 |
+| 학습한 정책으로 AirSim 비행 | **진행 중** | 배관 있는 탱크에서 목표 20곳씩 |
 | GAT, 드론 여러 대 비행 | 시작 전 | |
 
 지도에 없는 기둥 1 m 앞에서 멈추는 실험. 기둥에 가장 가까웠던 거리이고 **방법마다 1회**다.
@@ -196,9 +200,22 @@ velocity, combined, multi는 힘을 만드는 고전 APF가 아니라 **허용 �
 - 거리 기반에서 TD3가 DDPG보다 확실히 나은 것은 0.5 m/s 도착률뿐이다 (95.2% 대 88.3%). 2 m/s의 차이는 시드에 따른 흔들림보다 작다.
 - 속도 기반에서는 모방 학습도 비슷하거나 더 낫다. 이 보상에서는 강화학습을 쓸 이유가 약하다.
 - 느릴 때는 거리 기반이 더 잘 도착한다. 0.5 m/s에서 TD3 기준 95.2% 대 86.3%이고, 대신 충돌이 2.1% 대 0.1%다.
-- 원인으로 보이는 것: 이 보상은 `a*`와 같게만 하면 멈춰 있어도 만점이라 `a*`가 막히는 곳에서 정책도 막힌다. 그래서 목표에 가까워지면 점수를 주는 보상으로 다시 학습하고 있다.
+- 원인으로 보이는 것: 이 보상은 `a*`와 같게만 하면 멈춰 있어도 만점이라 `a*`가 막히는 곳에서 정책도 막힌다. 그래서 목표에 가까워지면 점수를 주는 보상으로 다시 학습했다.
 
 전체 표는 [results/learning/report.md](results/learning/report.md)에 있다.
+
+**학습 결과: 목표에 가까워지면 점수를 주는 보상** (2D, 2 m/s, 시드 10개씩)
+
+| | 거리 기반 `a*`: 도착 / 충돌 | 속도 제한 `a*`: 도착 / 충돌 | `a*` 없음: 도착 / 충돌 |
+|---|---|---|---|
+| DDPG | 96.8 ± 1.0% / 2.8 ± 1.0% | 97.5 ± 1.3% / 2.0 ± 1.4% | 94.4 ± 1.5% / 4.3 ± 1.7% |
+| TD3 | 96.2 ± 1.8% / 3.1 ± 1.3% | 97.4 ± 0.7% / 2.4 ± 0.7% | 96.4 ± 1.0% / 3.1 ± 1.1% |
+
+- 목표에 가지 못하고 멈추는 문제는 거의 사라졌지만, 충돌이 2~4% 생겼다. 안전장치(`multi`)를 함께 써야 한다.
+- 이 보상에서는 `a*`의 종류에 따른 차이가 작다. `a*`가 없어도 94~96%가 도착한다.
+- 전체 표는 [results/learning_progress/report.md](results/learning_progress/report.md)에 있다.
+
+위의 두 학습에서 "속도 기반"은 모두 **속도 제한 방식(`velocity`)** 이다. 속도를 포텐셜 안에 넣은 `potential`의 결과가 아니다.
 
 지금 결과의 한계
 - 회피 실험(기둥 앞 멈추기)의 위치와 속도는 시뮬레이터 참값이다.
@@ -257,7 +274,9 @@ velocity, combined, multi는 힘을 만드는 고전 APF가 아니라 **허용 �
 | 1 m/s | 1 m | 2.33 m |
 | 2 m/s | 1 m | 4.33 m |
 
-#### 다음에 할 것: 속도를 포텐셜 안에 넣은 `a*` (`potential`)
+#### 제안 방법: 속도를 포텐셜 안에 넣은 `a*` (`potential`)
+
+같은 `potential`에서 속도항만 빼면(`potential_static`) 2 m/s 충돌률이 0%에서 34.2%로 늘어난다 (2D, 학습 없음, 500회). 속도항의 효과다. 식은 [자율주행 알고리즘](docs/autonomy.md#속도를-넣은-포텐셜)에 있다.
 
 위의 속도 기반은 허용 속도를 제한하는 방식이고 포텐셜 함수가 아니다. 거리 `d` 대신 **멈춘 뒤 남는 거리 `ρ`** 를 포텐셜에 넣는다. `v`는 장애물 쪽으로 다가가는 속도이고, 0이면 거리만 보는 포텐셜과 같다.
 
@@ -283,9 +302,10 @@ velocity, combined, multi는 힘을 만드는 고전 APF가 아니라 **허용 �
 - **남은 문제**: 최소 거리(하위 5%)가 약 0.8 m로 1 m보다 가깝다. 서로 1 m/s로 마주 오면 상대 속도를 넣어도 52%가 충돌했다 (상대는 피하지 않는 조건).
 
 할 일
-- [ ] `src/control/reference_action.py`에 `potential` 추가
-- [ ] 목표 근처 감속을 세 가지 `a*`에 똑같이 넣고 다시 비교
-- [ ] TD3, DDPG를 시드 10개로 학습
+- [x] `src/control/reference_action.py`에 `potential`과 속도항을 뺀 `potential_static` 추가
+- [x] 목표 근처 감속을 모든 `a*`에 똑같이 넣고 다시 비교 (학습 없음)
+- [ ] TD3, DDPG, 모방 학습을 시드 10개로 학습 (`train --slow`, 진행 중)
+- [ ] 드론의 실제 반응 시간 `τ`와 감속도를 재서 가정한 값 바꾸기
 - [ ] AirSim에서 기둥 앞 멈추기와 통로 지나기, 각 5회 이상
 - [ ] 관측과 `v`에 다른 드론의 상대 속도를 넣고, 마주 올 때 한쪽으로 비켜 가는 규칙 추가
 - [ ] `v`에 미래 속도(상대가 알려 준 계획 속도)를 넣어 비교
@@ -297,8 +317,8 @@ velocity, combined, multi는 힘을 만드는 고전 APF가 아니라 **허용 �
 - [x] 보상 `1 − Σ(a − a*)²`, 도착 +2, 충돌 −2 (기준 논문과 같게)
 - [x] **관측에 드론 속도를 넣는다.** 없으면 같은 거리에서 `a*`가 왜 다른지 배울 수 없다
 - [x] 아래 8가지 실험 학습 (학습하는 방법마다 시드 10개)
-- [ ] 목표에 가까워지면 점수를 주는 보상으로 TD3, DDPG 학습. `a*`가 아예 없는 경우도 비교 (진행 중)
-- [ ] 학습한 정책을 AirSim에서 확인
+- [x] 목표에 가까워지면 점수를 주는 보상으로 TD3, DDPG 학습. `a*`가 아예 없는 경우도 비교
+- [ ] 학습한 정책을 AirSim에서 확인 (`src/learning/fly.py`, 진행 중)
 
 학습 환경
 
@@ -378,20 +398,30 @@ velocity, combined, multi는 힘을 만드는 고전 APF가 아니라 **허용 �
 | 3, 4, 6 | [Cooperative UAVs](https://arxiv.org/abs/2502.20326) (Hickling 외) | 거리 기반 `a*`, 보상, TD3 구조 (VI-A, VII-D절), GAT 작업 분배 (VII-F절) | `a*`에 드론의 속도를 넣음. 수색이 아니라 벽 점검을 나눔 |
 | 4 | [TD3](https://arxiv.org/abs/1802.09477) (Fujimoto 외, 2018) | critic 2개, 늦은 업데이트, 목표 행동에 잡음 | `a*`가 좋아지면 DDPG와의 차이가 줄어드는지 확인 |
 
-### 차별점을 정할 때 비교할 논문
+### 속도를 APF에 넣은 논문
 
-속도를 APF에 넣는 것 자체는 이미 연구되어 있다. 아래와 무엇이 다른지 설명할 수 있어야 한다.
+**정지 거리를 뺀 거리를 포텐셜에 넣는 것 자체는 이미 있다.** 식이 새롭다고 쓰면 안 된다. 읽는 순서는 Ge·Cui → Schleich·Behnke → 특허다.
 
-| 논문 | 이미 한 것 |
-|---|---|
-| [Khatib, 1986](https://doi.org/10.1177/027836498600500106) | 거리 기반 APF의 원조. `distance` 방법의 바탕 |
-| [Ge·Cui, 2002](https://doi.org/10.1023/A:1020564024509) | 상대 위치와 상대 속도로 퍼텐셜 정의 |
-| [Pavle 외, 2025](https://arxiv.org/abs/2512.07609) | 방향과 상대 속도로 반발력에 가중 |
-| [DWA, Fox 외, 1997](https://www.ri.cmu.edu/publications/the-dynamic-window-approach-to-collision-avoidance) | 멈출 수 있는 속도만 허용. `velocity`, `combined`와 같은 계열 |
-| [Garibeh 외, 2027](https://doi.org/10.1016/j.mechatronics.2026.103626) | 드론과 장애물의 **가속도**를 반발 퍼텐셜에 넣음 (본문은 아직 확인하지 못함) |
-| [Hayajneh 외, 2025](https://doi.org/10.3390/electronics14010176) | 상대 가속도를 인력에 넣어 움직이는 목표를 추적. 반발력은 다루지 않음 |
-| [Xi 외, 2024](https://doi.org/10.3390/drones8030085) | APF의 시간 변화율을 강화학습에 사용 |
-| [Guo 외, 2025](https://doi.org/10.1016/j.ifacol.2025.11.239) | 개선한 APF와 DDPG 결합 |
+| 자료 | 속도를 넣은 방식 | 우리 `potential`과의 관계 | 식 확인 |
+|---|---|---|---|
+| [드론 충돌 회피 특허 US 11545041](https://patents.google.com/patent/US11545041B2/en), 2023 | 거리에서 제동 거리 `v²/(2a)`를 뺌 | **가장 비슷함.** 반응 거리 `v·τ`와 강화학습은 없음 | 요약으로 확인 (원문 글자가 깨짐) |
+| [Schleich·Behnke, 2022](https://arxiv.org/abs/2208.05873) (IROS) | 거리에서 `v·t`를 뺀 예측 거리 | **매우 비슷함.** 제동 거리와 강화학습은 없음 | 확인 |
+| [Ge·Cui, 2002](https://doi.org/10.1023/A:1020564024509) | 상대 위치와 상대 속도로 포텐셜 정의 | 이 방식의 바탕. 꼭 인용 | 아직 |
+| [Lam 외, 2009](https://repository.tudelft.nl/record/uuid:7149cf39-d68e-424f-8e48-74756acfc9f0) | 속도와 최대 감속도로 위험 영역의 크기를 바꿈 | 정지 거리를 쓰는 근거 | 아직 |
+| [Pavle 외, 2025](https://arxiv.org/abs/2512.07609) | 방향과 상대 속도로 힘의 크기를 키움 | 속도를 거리 바깥에 곱한 비교 대상 | 확인 |
+| [Garibeh 외, 2027](https://doi.org/10.1016/j.mechatronics.2026.103626) | 드론과 장애물의 **가속도**를 반발 포텐셜에 넣음 | 드론끼리 피할 때 참고 | 아직 |
+| [Hayajneh 외, 2025](https://doi.org/10.3390/electronics14010176) | 상대 가속도를 인력에 넣어 움직이는 목표를 추적 | 반발력은 다루지 않음 | 확인 |
+
+### APF, 강화학습과 관련해 비교할 논문
+
+| 논문 | 한 것 | 우리와 다른 점 |
+|---|---|---|
+| [Hickling 외](https://arxiv.org/abs/2502.20326) | 거리 기반 `a*`를 TD3 보상에 사용 | **기준 논문.** 속도를 보지 않음 |
+| [Naeem·Haque, 2026](https://arxiv.org/abs/2605.01787) | 거리 기반 포텐셜을 보상에 더해 TD3 계열을 학습하고 CBF로 안전을 지킴 | APF로 만든 `a*`가 없고, 속도는 보상 항으로 따로 넣음 |
+| [Xi 외, 2024](https://doi.org/10.3390/drones8030085) | APF의 시간 변화율을 강화학습에 사용 | 자세한 비교 필요 |
+| [Guo 외, 2025](https://doi.org/10.1016/j.ifacol.2025.11.239) | 개선한 APF와 DDPG 결합 | 자세한 비교 필요 |
+| [Khatib, 1986](https://doi.org/10.1177/027836498600500106) | 거리 기반 APF의 원조 | 속도가 0일 때의 `potential`과 같은 계열 |
+| [DWA, Fox 외, 1997](https://www.ri.cmu.edu/publications/the-dynamic-window-approach-to-collision-avoidance) | 멈출 수 있는 속도만 허용 | 포텐셜이 아님. `velocity`, `multi`와 같은 계열 |
 
 ### 필요할 때 볼 논문
 
@@ -408,7 +438,7 @@ velocity, combined, multi는 힘을 만드는 고전 APF가 아니라 **허용 �
 문헌 조사가 끝날 때까지 새롭다고 단정하지 않는다.
 1. 장애물이면서 점검 대상인 벽에 1 m까지 안전하게 다가가는 회피
 2. SLAM의 위치, 속도 오차를 안전 거리에 포함
-3. 속도 기반 `a*`가 DDPG와 TD3 학습에 주는 영향
+3. 정지 거리를 넣은 포텐셜(`potential`)을 TD3의 참조 행동 `a*`로 쓰고, 거리만 쓴 `a*`보다 학습한 드론이 안전해지는지 확인. 지금까지 찾은 논문에는 이 조합이 없었다
 
 ## 실행 방법
 
@@ -454,7 +484,10 @@ cd c:\dev\ship_inspection
 |---|---|
 | 전부 학습 (멈춰도 다시 실행하면 이어서) | `data\rl_env\Scripts\python.exe -m src.learning.train --hours 12 --seeds 10` |
 | 목표에 가까워지면 점수를 주는 보상으로 학습 | `data\rl_env\Scripts\python.exe -m src.learning.train --progress --hours 12 --seeds 10` |
-| 지금까지의 결과표와 그림 (`--progress`를 붙이면 새 보상) | `data\rl_env\Scripts\python.exe -m src.learning.train report` |
+| `potential`을 포함한 `a*` 4가지 학습 | `data\rl_env\Scripts\python.exe -m src.learning.train --slow --hours 12 --seeds 10` |
+| 신경망을 AirSim에서 쓸 수 있게 변환 | `data\rl_env\Scripts\python.exe -m src.learning.train export --progress` |
+| 학습한 정책으로 AirSim 비행 (플레이 상태에서, airsim_env) | `python -m src.learning.fly td3_velocity_0 --safe` |
+| 지금까지의 결과표와 그림 (`--progress`나 `--slow`를 붙이면 그 학습) | `data\rl_env\Scripts\python.exe -m src.learning.train report` |
 | 학습 없이 참조 행동만 비교 | `python -m src.learning.tank_env` |
 
 결과는 `results/learning/`에 저장된다. `data/`는 GitHub에 없으므로 다른 PC에서는 가상환경을 만들고 `torch`, `numpy`, `matplotlib`을 설치한다.
@@ -473,7 +506,7 @@ src/
   localization/ 라이다 위치 추정(icp), 비행 중 SLAM(online)
   allocation/   벽을 드론에 나누는 문제와 비교 기준(tasks)
   planning/     CAD 지도와 경로 탐색(cad), 벽 점검 경로와 점검률(sweep)
-  learning/     2D 학습 환경(tank_env), TD3·DDPG·모방 학습(train)
+  learning/     2D 학습 환경(tank_env), TD3·DDPG·모방 학습(train), AirSim 비행(fly)
   control/      참조 행동(reference_action), 회피 식(apf), 여러 면 회피(avoid), 회피 실험(apf_test), 키보드(keyboard_control)
   inspection/   자율 점검(auto_inspect)
 model/          선박 모델 원본, 언리얼 레벨을 만드는 스크립트
