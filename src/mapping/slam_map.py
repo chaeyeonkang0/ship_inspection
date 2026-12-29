@@ -4,7 +4,8 @@
   python -m src.mapping.slam_map [data/slam/폴더명]           2. SLAM -> 복셀맵 -> 메시 -> 채점
   python -m src.mapping.slam_map [폴더] --score              이미 만든 지도를 다시 채점만
 
-순서는 MUSSOL-3D의 초록(라이다 위치 추정 -> 비행 후 자세 보정 -> 3D 복원)을 따른다. 본문은 확인하지 못해 세부 방법은 우리 것이다.
+순서는 MUSSOL-3D(4.2.1, 5절)를 따른다: 라이다 위치 추정 -> 비행 후 처리 -> TSDF -> 메시. 메시 다듬기는 refine_mesh.py가 한다.
+다른 점: 논문은 설계도 없이 LiODOM으로 추정하고 만들던 메시에 ICP로 맞춰 보정한다. 여기서는 처음부터 CAD에 맞춘다.
   1. 라이다와 고도 센서로 스캔마다 자세를 구한다 (icp.py, 비행이 끝난 뒤 모든 스캔을 다시 맞춤)
   2. 0.3 m 움직일 때마다 한 장씩 골라 TSDF로 합친다 (Voxblox와 같은 방식, voxel_map.py)
   3. TSDF에서 표면을 뽑아 메시(mesh.ply)로 저장한다
@@ -47,10 +48,15 @@ def estimate(source, out):
     return [line, f"복셀맵에 쓴 스캔 {len(keep)}장 / 전체 {len(poses)}장"]
 
 
-def mesh(folder):
-    """TSDF의 0인 면을 뽑는다 (surface nets). 보이지 않은 칸과 닿은 면은 만들지 않는다."""
+def mesh(folder, thin=True):
+    """TSDF의 0인 면을 뽑는다 (surface nets). 보이지 않은 칸과 닿은 면은 만들지 않는다.
+
+    얇은 철판을 양쪽에서 보면 앞뒤의 거리가 평균되어 음수인 칸이 없어지고, 판이 메시에서 사라진다.
+    thin이면 라이다가 맞은 칸을 표면 안쪽으로 정해 판을 남긴다. 대신 표면이 최대 반 칸쯤 두꺼워진다."""
     with np.load(folder / "tsdf_map.npz") as d:
         f, low, voxel = d["tsdf"], d["origin"], float(d["voxel"])
+        if thin:
+            f = np.where(d["state"] == OCCUPIED, np.minimum(f, -0.3 * voxel), f)
     corner = [f[i:f.shape[0] - 1 + i, j:f.shape[1] - 1 + j, k:f.shape[2] - 1 + k] for i, j, k in np.ndindex(2, 2, 2)]
     corner = np.stack(corner, -1)
     cell = np.isfinite(corner).all(-1) & (corner.min(-1) < 0) & (corner.max(-1) > 0)

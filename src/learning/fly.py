@@ -4,7 +4,9 @@
   python -m src.learning.fly td3_velocity_0 --safe    안전장치(multi)를 함께 쓴다
   python -m src.learning.fly velocity --top 2         학습 없이 참조 행동만 (velocity | distance)
   python -m src.learning.fly td3_none_3 --top 2 --goals 20
-  --old 를 붙이면 기준 논문의 보상으로 학습한 정책 (data/learning)을 쓴다.
+  python -m src.learning.fly td3_potential_0 --nets slow --complex     속도를 넣은 포텐셜로 학습한 정책, 복잡한 탱크
+  --nets  progress: 목표에 가까워지면 점수를 주는 보상 (기본), slow: 거기에 목표 근처 감속을 더한 a*, old: 기준 논문의 보상
+  --complex  NTNU_BallastTank_Complex 맵에서 난다. 목표점은 그 맵의 물체에서도 1.3 m 넘게 떨어진 곳으로 고른다
 
 높이 3 m에서 1번 구획 안의 무작위 목표점을 차례로 간다. 배관과 기둥의 위치는 드론에게 알려 주지 않고 라이다로만 본다.
 한 목표에 20초가 넘게 걸리면 실패로 보고 그 목표로 옮겨 다음을 이어 간다. 위치와 속도는 시뮬레이터 참값이다.
@@ -28,9 +30,19 @@ POLES = [(np.array(at[:2]) + CENTER, d / 2) for name, at, d, _, axis in LAYOUT i
 LIMIT, SAFE_STOP = 20.0, 0.7                     # 목표 하나의 제한 시간 (s), 안전장치의 최소 거리 (m)
 
 
-def load(name, old):
+NETS = dict(old="learning", progress="learning_progress", slow="learning_slow")
+
+
+def complex_points():
+    """복잡한 탱크에서 1번 구획에 넣은 물체의 표면 점 (x, y). 비행 높이 근처만. 목표점 고르기와 그림에만 쓴다."""
+    from src.simulator.complex_tank import load as items, surface
+    p = np.concatenate([surface(i) for i in items() if i[0] == 1])
+    return p[np.abs(p[:, 2] - HEIGHT) < HEIGHT_BAND, :2]
+
+
+def load(name, nets):
     """신경망 파일 -> 관측을 행동으로 바꾸는 함수"""
-    f = ROOT / "data" / ("learning" if old else "learning_progress") / f"{name}.npz"
+    f = ROOT / "data" / NETS[nets] / f"{name}.npz"
     if not f.exists():
         raise SystemExit(f"{f}가 없습니다. PyTorch 환경에서 python -m src.learning.train export 를 실행하세요.")
     w = np.load(f)
@@ -42,7 +54,7 @@ def load(name, old):
     return act
 
 
-def goals(count, seed):
+def goals(count, seed, things=None):
     """출발점과 목표점들. 학습 때와 같게 절반은 벽 앞 1.0~1.3 m, 기둥에서는 1.3 m 넘게 떨어진 곳."""
     rng, out = np.random.default_rng(seed), []
     while len(out) < count + 1:
@@ -51,7 +63,9 @@ def goals(count, seed):
             k = rng.integers(2)
             g[k] = rng.choice([-1, 1]) * (HALF[k] - rng.uniform(1.0, 1.3))
         g = g + CENTER
-        if all(np.linalg.norm(g - p) - r > 1.3 for p, r in POLES) and (not out or np.linalg.norm(g - out[-1]) > 2):
+        clear = (all(np.linalg.norm(g - p) - r > 1.3 for p, r in POLES) if things is None
+                 else np.linalg.norm(things - g, axis=1).min() > 1.3)
+        if clear and (not out or np.linalg.norm(g - out[-1]) > 2):
             out.append(g)
     return out
 
@@ -148,14 +162,16 @@ def trip(drone, policy, goal, top, safe):
         time.sleep(max(DT - (time.time() - tick), 0))
 
 
-def draw(path, title, points, trips):
+def draw(path, title, points, trips, things=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(7, 6))
     ax.add_patch(plt.Rectangle(CENTER - HALF, *(2 * HALF), fill=False, color="#555555", lw=2))
-    for p, r in POLES:
+    for p, r in POLES if things is None else ():
         ax.add_patch(plt.Circle(p, r, color="#555555"))
+    if things is not None:
+        ax.plot(*things.T, ".", color="#555555", ms=2)
     for (end, t, _), g in zip(trips, points[1:]):
         ax.plot(t[:, 1], t[:, 2], color={"도착": "#257de0", "충돌": "#d62728"}.get(end, "#f47230"), lw=1.5)
         ax.plot(*g, "o", color="#00a37a", ms=6)
@@ -172,9 +188,10 @@ def main():
     ap.add_argument("--goals", type=int, default=10)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--safe", action="store_true")
-    ap.add_argument("--old", action="store_true")
+    ap.add_argument("--nets", choices=NETS, default="progress")
+    ap.add_argument("--complex", action="store_true")
     a = ap.parse_args()
-    policy = a.policy if a.policy in REFERENCES else load(a.policy, a.old)
+    policy = a.policy if a.policy in REFERENCES else load(a.policy, a.nets)
     c = airsim.MultirotorClient(timeout_value=60)
     c.confirmConnection()
     check_map(c)
@@ -182,7 +199,8 @@ def main():
     c.armDisarm(True, NAME)
     if c.getMultirotorState(NAME).landed_state == airsim.LandedState.Landed:
         c.takeoffAsync(vehicle_name=NAME).join()
-    drone, points, trips = Drone(c), goals(a.goals, a.seed), []
+    things = complex_points() if a.complex else None
+    drone, points, trips = Drone(c), goals(a.goals, a.seed, things), []
     drone.put(points[0])
     for i, g in enumerate(points[1:]):
         trips.append(trip(drone, policy, g, a.top, a.safe))
@@ -193,15 +211,15 @@ def main():
     c.hoverAsync(vehicle_name=NAME).join()
     ends = [t[0] for t in trips]
     took = [t[1][-1, 0] for t in trips if t[0] == "도착"]
-    r = dict(policy=a.policy + ("_old" if a.old else ""), safe=a.safe, top=a.top, goals=a.goals, seed=a.seed,
+    r = dict(policy=a.policy + ("" if a.nets == "progress" or a.policy in REFERENCES else f"_{a.nets}"), map="complex" if a.complex else "pipes", safe=a.safe, top=a.top, goals=a.goals, seed=a.seed,
              arrive=ends.count("도착"), crash=ends.count("충돌"), late=ends.count("시간 초과"),
              time=float(np.mean(took)) if took else None, nearest=float(min(t[1][:, 6].min() for t in trips)),
              fixed=float(np.mean([t[2] for t in trips])))
-    name = f"{r['policy']}{'_safe' if a.safe else ''}_{a.top:g}"
+    name = f"{r['policy']}{'_safe' if a.safe else ''}{'_complex' if a.complex else ''}_{a.top:g}"
     out = ROOT / "results" / "policy_flight"
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{name}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
-    draw(out / f"{name}.png", f"{name.replace('_', ' ')} m/s", points, trips)
+    draw(out / f"{name}.png", f"{name.replace('_', ' ')} m/s", points, trips, things)
     print(f"{name}: 도착 {r['arrive']}/{a.goals}  충돌 {r['crash']}  시간 초과 {r['late']}  평균 {r['time'] or 0:.1f}초  "
           f"최소 거리 {r['nearest']:.2f} m  안전장치가 고친 비율 {r['fixed'] * 100:.0f}%")
 
