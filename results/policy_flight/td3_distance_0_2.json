@@ -1,0 +1,13 @@
+{
+ "policy": "td3_distance_0",
+ "safe": false,
+ "top": 2.0,
+ "goals": 20,
+ "seed": 0,
+ "arrive": 15,
+ "crash": 5,
+ "late": 0,
+ "time": 5.477103408177694,
+ "nearest": 0.3164492919367371,
+ "fixed": 0.0
+}

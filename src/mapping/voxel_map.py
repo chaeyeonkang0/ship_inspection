@@ -160,6 +160,7 @@ def main():
     ap.add_argument("folder", nargs="?")
     ap.add_argument("--voxel", type=float, default=0.1)
     ap.add_argument("--show", action="store_true")
+    ap.add_argument("--workers", type=int, default=6)
     a = ap.parse_args()
     root = ROOT / "data" / "scans"
     folders = [Path(a.folder)] if a.folder else sorted(p for p in root.glob("*") if (p / "frames.npz").exists())
@@ -170,7 +171,7 @@ def main():
     m = TsdfMap(a.voxel)
     with np.load(folder / "frames.npz") as d:
         count = len(d["poses"])
-    workers = min(6, count)
+    workers = min(a.workers, count)
     with ProcessPoolExecutor(workers) as pool:
         jobs = [pool.submit(integrate_part, folder, a.voxel, slice(k, None, workers)) for k in range(workers)]
         for job in jobs:

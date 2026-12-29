@@ -1,0 +1,13 @@
+{
+ "policy": "velocity",
+ "safe": false,
+ "top": 2.0,
+ "goals": 20,
+ "seed": 0,
+ "arrive": 9,
+ "crash": 0,
+ "late": 11,
+ "time": 7.748434782028198,
+ "nearest": 0.8081569933450813,
+ "fixed": 0.0
+}
