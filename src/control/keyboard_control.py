@@ -11,8 +11,8 @@ from ctypes import wintypes
 import airsim
 from src.sensors.scanner import Scanner, check_map, merge, new_folder
 
-SPEED = 1.0        # 기본 속도 (m/s)
-FAST = 2.5         # Shift를 누를 때 속도
+SPEED = 0.5        # 기본 속도 (m/s)
+FAST = 1.0         # Shift를 누를 때 속도. 드론의 최고 속도
 CLIMB = 0.7        # 상승/하강 속도 (m/s)
 TURN = 45          # 회전 속도 (도/s)
 STEP = 0.05        # 명령 주기 (s)
@@ -93,7 +93,7 @@ def main():
                 if hold is None and abs(k.linear_velocity.z_val) < 0.15:
                     hold = p.z_val
                 if hold is not None:
-                    vz = float(max(-0.5, min(0.5, 1.5 * (hold - p.z_val))))
+                    vz = float(max(-0.3, min(0.3, 1.5 * (hold - p.z_val))))
             c.moveByVelocityBodyFrameAsync(vx, vy, vz, 0.5, yaw_mode=airsim.YawMode(True, turn),
                                            vehicle_name=name)
             if scanner:

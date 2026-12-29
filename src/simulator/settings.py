@@ -10,8 +10,15 @@ lidar = {"SensorType": 6, "Enabled": True, "NumberOfChannels": 16,
 # 드론 아래 0.1 m에서 바닥까지의 거리를 재는 고도 센서. 잡음은 AirSim 기본값 (표준편차 약 0.2 m)
 altimeter = {"SensorType": 5, "Enabled": True, "MinDistance": 0.2, "MaxDistance": 40,
              "X": 0, "Y": 0, "Z": 0.1, "Roll": 0, "Pitch": -90, "Yaw": 0, "DrawDebugPoints": False}
+# RealSense D455: 깊이 848x480, 가로 시야각 87도. 앞 1대, 고도를 재는 아래 1대 (Cooperative UAVs와 같은 구성)
+def d455(**place):
+    return {"CaptureSettings": [{"ImageType": t, "Width": 848, "Height": 480, "FOV_Degrees": 87} for t in (0, 1)],
+            "X": 0, "Y": 0, "Z": 0, "Roll": 0, "Pitch": 0, "Yaw": 0, **place}
+
+
+cameras = {"Front": d455(X=0.3), "Down": d455(Z=0.1, Pitch=-90)}
 settings = {"SettingsVersion": 1.2, "SimMode": "Multirotor",
-            "Vehicles": {"Drone1": {"VehicleType": "SimpleFlight", "AutoCreate": True,
+            "Vehicles": {"Drone1": {"VehicleType": "SimpleFlight", "AutoCreate": True, "Cameras": cameras,
                                     "Sensors": {"Lidar1": lidar, "Altimeter": altimeter}}}}
 
 home = Path.home()

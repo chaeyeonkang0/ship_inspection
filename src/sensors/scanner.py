@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 NAME = "Drone1"
 SHIP = "NTNU_BallastTank"
-SPEED = 2.0                      # 자동 비행 최대 속도 (m/s)
+SPEED, CLIMB = 1.0, 0.3          # 최고 속도: 수평, 상하 (m/s). Cooperative UAVs(arXiv 2502.20326)의 드론과 같다
 SCAN_EVERY = 0.5                 # 이만큼 움직일 때마다 스캔 저장 (m)
 DENSE_EVERY = 0.09               # 촘촘한 기록: 라이다가 새로 돌 때마다 (초당 약 10장)
 FLIP = np.array([1.0, -1.0, -1.0])       # NED <-> 선박 좌표
@@ -28,6 +28,12 @@ def new_folder(root=SCANS):
     out = root / time.strftime("%Y%m%d_%H%M%S")
     out.mkdir(parents=True)
     return out
+
+
+def limit(v):
+    """속도 [x, y, z]를 드론의 최고 속도 안으로 줄인다. 방향은 그대로 둔다."""
+    v = np.asarray(v, float)
+    return v / max(np.linalg.norm(v[:2]) / SPEED, abs(v[2]) / CLIMB, 1.0)
 
 
 def state(c):
@@ -115,7 +121,7 @@ class Scanner:
             dist = np.linalg.norm(error)
             if dist < tol and np.linalg.norm(v) < 0.6:
                 return
-            cmd = error * min(0.8, SPEED / max(dist, 1e-6)) * FLIP
+            cmd = limit(error * 0.8) * FLIP
             self.c.moveByVelocityAsync(*map(float, cmd), 0.5, vehicle_name=NAME)
             if self.c.simGetCollisionInfo(NAME).time_stamp != self.hit_time:
                 raise RuntimeError(f"충돌: 위치 {self.position().round(2)}")

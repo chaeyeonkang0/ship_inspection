@@ -21,7 +21,7 @@ import numpy as np
 from src.control.avoid import HEIGHT_BAND, nearest_faces, safe_velocity
 from src.control.reference_action import REFERENCES
 from src.learning.tank_env import ANGLES, DT, HALF, REACH, SIGHT, TURN_MAX, wrap
-from src.sensors.scanner import FLIP, NAME, Scanner, check_map
+from src.sensors.scanner import CLIMB, FLIP, NAME, Scanner, check_map
 from src.simulator.add_obstacles import LAYOUT
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -117,7 +117,7 @@ class Drone:
         """행동 [전진, 회전]을 속도 명령으로. 돌려주는 값은 안전장치가 속도를 바꿨는지."""
         want = a[0] * top * np.array([np.cos(self.yaw), np.sin(self.yaw)])
         u = safe_velocity(want, self.v, nearest_faces(self.near), SAFE_STOP) if safe else want
-        climb = np.clip(HEIGHT - self.p[2], -0.5, 0.5)
+        climb = np.clip(HEIGHT - self.p[2], -CLIMB, CLIMB)
         self.c.moveByVelocityAsync(*map(float, np.r_[u, climb] * FLIP), 0.4, airsim.DrivetrainType.MaxDegreeOfFreedom,
                                    airsim.YawMode(True, float(-np.degrees(a[1] * TURN_MAX))), vehicle_name=NAME)
         self.last = a

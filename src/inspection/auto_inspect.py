@@ -25,10 +25,10 @@ from src.control.apf import A_BRAKE, TAU
 from src.control.avoid import nearest_faces, safe_velocity
 from src.planning.cad import CadMap, FIRST, LOW, PITCH, VOXEL, clear_line, find_path
 from src.planning.sweep import CEILING, FLOOR, WALLS, footprint, seen, wall_sweeps, wall_target
-from src.sensors.scanner import FLIP, NAME, Scanner, check_map, merge, new_folder
+from src.sensors.scanner import FLIP, NAME, Scanner, check_map, limit, merge, new_folder
 
 ROOT = Path(__file__).resolve().parents[2]
-SWEEP, TRAVEL = 1.0, 1.5         # 점검 / 이동 속도 (m/s)
+SWEEP, TRAVEL = 1.0, 1.0         # 점검 / 이동 속도 (m/s)
 D_STOP = 0.7                     # 어떤 물체에도 이보다 가까이 가지 않는다 (m)
 CAD_MARGIN, NEW_MARGIN = 0.6, 0.95       # 경로가 CAD / 새 물체에서 떨어지는 거리 (m)
 UP_DOWN_STOP = 0.45              # 위아래 물체와 드론 중심 사이의 최소 거리 (m)
@@ -113,7 +113,7 @@ class Pilot:
                 moved_at, moved_from = time.time(), p
             elif time.time() - moved_at > 4:
                 raise Blocked
-            want = error / dist * min(speed, max(0.25, 0.9 * dist))
+            want = limit(error / dist * min(speed, max(0.25, 0.9 * dist)))
             z = self.world[:, 2]                 # 바닥과 천장은 옆 장애물이 아니다. limit_vertical이 맡는다
             faces = nearest_faces(self.world[(z > FLOOR + 0.15) & (z < CEILING - 0.15)] - p)
             safe = safe_velocity(want[:2], v[:2], faces, D_STOP)
