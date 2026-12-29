@@ -1,0 +1,13 @@
+{
+ "policy": "potential_static",
+ "safe": false,
+ "top": 2.0,
+ "goals": 20,
+ "seed": 0,
+ "arrive": 9,
+ "crash": 8,
+ "late": 3,
+ "time": 5.769142601225111,
+ "nearest": 0.535265671805481,
+ "fixed": 0.0
+}
