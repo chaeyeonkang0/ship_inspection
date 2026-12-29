@@ -124,9 +124,9 @@ class Drone:
         self.last = a
         return np.linalg.norm(u - want) > 0.05
 
-    def put(self, at):
+    def put(self, at, height=HEIGHT):
         """드론을 그 위치로 옮기고, 떨어지지 않고 가만히 떠 있는 것을 확인한다 (첫 출발과 실패했을 때)."""
-        ned = np.r_[at, HEIGHT] * FLIP - self.s.offset
+        ned = np.r_[at, height] * FLIP - self.s.offset
         self.c.simSetVehiclePose(airsim.Pose(airsim.Vector3r(*map(float, ned)), airsim.to_quaternion(0, 0, 0)), True, NAME)
         calm, end = 0, time.time() + 40
         while calm < 10:                                 # 1초 동안 제자리에 있어야 출발
@@ -135,7 +135,7 @@ class Drone:
             if self.c.getMultirotorState(NAME).landed_state == airsim.LandedState.Landed:
                 self.c.takeoffAsync(vehicle_name=NAME).join()        # 옮긴 직후 바닥에 떨어졌으면 다시 뜬다
             self.sense()
-            off = np.r_[at, HEIGHT] - self.p
+            off = np.r_[at, height] - self.p
             self.c.moveByVelocityAsync(*map(float, np.clip(off, -1, 1) * FLIP), 0.5, airsim.DrivetrainType.MaxDegreeOfFreedom,
                                        airsim.YawMode(False, 0), vehicle_name=NAME)
             calm = calm + 1 if np.linalg.norm(off) < 0.25 and np.linalg.norm(self.v) < 0.2 else 0

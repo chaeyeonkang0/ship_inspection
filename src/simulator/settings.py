@@ -17,7 +17,10 @@ def d455(**place):
 
 
 cameras = {"Front": d455(X=0.3), "Down": d455(Z=0.1, Pitch=-90)}
-settings = {"SettingsVersion": 1.2, "SimMode": "Multirotor",
+# 언리얼 화면 아래의 작은 창. 1: 앞 카메라 깊이, 2: 아래 카메라, 3: 앞 카메라, 0: 모두 켜고 끄기
+windows = [{"WindowID": i, "CameraName": camera, "ImageType": kind, "VehicleName": "Drone1", "Visible": False}
+           for i, (camera, kind) in enumerate((("Front", 3), ("Down", 0), ("Front", 0)))]
+settings = {"SettingsVersion": 1.2, "SimMode": "Multirotor", "SubWindows": windows,
             "Vehicles": {"Drone1": {"VehicleType": "SimpleFlight", "AutoCreate": True, "Cameras": cameras,
                                     "Sensors": {"Lidar1": lidar, "Altimeter": altimeter}}}}
 

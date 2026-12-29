@@ -2,7 +2,7 @@
 import numpy as np
 from src.sensors.scanner import SCANS
 
-FREE = 1
+UNKNOWN, FREE, OCCUPIED = 0, 1, 2
 
 
 def latest_map():
@@ -10,6 +10,18 @@ def latest_map():
     if not maps:
         raise SystemExit("복셀맵이 없습니다. src.mapping.voxel_map을 먼저 실행하세요.")
     return maps[-1]
+
+
+def covering_map(comps):
+    """그 구획들을 모두 스캔한 복셀맵 가운데 가장 최근 것. 1번 구획만 스캔한 지도 등은 건너뛴다."""
+    from src.planning.cad import FIRST, PITCH
+    for path in sorted(SCANS.glob("*/tsdf_map.npz"), reverse=True):
+        with np.load(path) as d:
+            state, low, voxel = d["state"], d["origin"], float(d["voxel"])
+        x = [int((FIRST + PITCH * (n - 1) - low[0]) / voxel) for n in comps]
+        if all((state[i - 30:i + 30, 30:-30, 20:-20] == FREE).mean() > 0.5 for i in x):
+            return path
+    raise SystemExit(f"구획 {list(comps)}을 모두 스캔한 복셀맵이 없습니다. 먼저 전체를 스캔해 복셀맵을 만드세요.")
 
 
 class DistanceMap:
@@ -48,3 +60,42 @@ class DistanceMap:
         """가장 가까운 장애물을 향하는 단위 벡터 (거리가 줄어드는 방향)."""
         g = np.array([self.distance(p[:2] - e) - self.distance(p[:2] + e) for e in np.eye(2) * h])
         return g / max(np.linalg.norm(g), 1e-6)
+
+
+class VoxelSurface:
+    """3D 복셀맵에서 막힌 칸의 표면까지의 거리를 정확히 잰다 (칸 중심이 아니라 정육면체의 겉면까지)."""
+
+    def __init__(self, path, reach=2.0):
+        with np.load(path) as d:
+            self.state, self.voxel, self.low = d["state"], float(d["voxel"]), d["origin"]
+        self.reach, self.n = reach, int(np.ceil(reach / self.voxel)) + 1
+
+    def around(self, p, kind=OCCUPIED):
+        """p 근처에서 kind인 칸들의 중심"""
+        i = np.floor((p - self.low) / self.voxel).astype(int)
+        a, b = np.maximum(i - self.n, 0), np.minimum(i + self.n + 1, self.state.shape)
+        if (b <= a).any():
+            return np.zeros((0, 3))
+        return self.low + (np.argwhere(self.state[a[0]:b[0], a[1]:b[1], a[2]:b[2]] == kind) + a + 0.5) * self.voxel
+
+    def nearest(self, p, kind=OCCUPIED):
+        """(표면까지 거리, 그쪽을 향하는 단위 벡터). reach 안에 없으면 (reach, 0)."""
+        p = np.asarray(p, float)
+        c = self.around(p, kind)
+        if not len(c):
+            return self.reach, np.zeros(3)
+        to = np.clip(p, c - self.voxel / 2, c + self.voxel / 2) - p
+        d = np.linalg.norm(to, axis=1)
+        k = d.argmin()
+        if d[k] > self.reach:
+            return self.reach, np.zeros(3)
+        close = to[d < d[k] + 0.03]                      # 거의 같은 거리의 칸들을 평균해 면의 방향을 구한다
+        way = close.mean(0)
+        return float(d[k]), way / max(np.linalg.norm(way), 1e-9)
+
+    def above_below(self, p, radius=0.6):
+        """드론 몸통 폭 안에서 바로 위와 아래의 빈 거리"""
+        to = self.around(np.asarray(p, float)) - p
+        z = to[np.hypot(to[:, 0], to[:, 1]) < radius, 2]
+        half = self.voxel / 2
+        return min(z[z > 0].min(initial=self.reach + half) - half, self.reach), min((-z[z < 0]).min(initial=self.reach + half) - half, self.reach)

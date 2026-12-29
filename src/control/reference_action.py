@@ -64,5 +64,15 @@ def potential_static_reference(goal, d, side, speed, top):
     return potential_reference(goal, d, side, speed, top, moving=False)
 
 
+def vertical_reference(rise, up, down, climb):
+    """상하 참조 행동 (AirSim 학습용, 드론 하나). 목표와의 높이 차가 당기고, 위와 아래의 빈 거리에 같은 포텐셜을 쓴다."""
+    push = 0.0
+    for d, closing, way in ((up, climb, -1), (down, -climb, 1)):
+        v = max(closing, 0.0)
+        rho = max(d - (v * TAU + v ** 2 / (2 * A_BRAKE)), RHO_MIN)
+        push += way * (min(ETA * (1 / rho - 1 / D0) / rho ** 2, F_MAX) if rho < D0 else 0.0)
+    return float(np.clip(np.clip(2 * rise, -1, 1) + push, -1, 1))
+
+
 REFERENCES = {"distance": distance_reference, "velocity": velocity_reference,
               "potential": potential_reference, "potential_static": potential_static_reference}
