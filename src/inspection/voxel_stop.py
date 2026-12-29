@@ -8,6 +8,7 @@
 1. 자리: 복셀맵의 빈 칸에서 막힌 칸의 겉면까지 정확히 1 m인 곳을 고른다. 설계도(CAD)와 물체 배치는 쓰지 않는다.
 2. 이동: 학습한 정책이 라이다를 보고 그 근처까지 난다. 높이는 복셀맵의 위아래 빈 거리를 보며 맞춘다.
 3. 정지: 0.4 m 안에 들어오면 정해진 규칙으로 표면을 바라보고, 복셀 표면까지 거리가 1 m가 되게 맞춰 2초 머문다.
+언리얼 화면에는 멈출 자리(초록 점과 번호), 거기서 표면까지 1 m(노란 화살표), 지금 가는 자리(노란 큰 점), 지나온 길(하늘색)을 그린다.
 채점: 머무는 동안의 거리를 복셀 표면과 실제 표면에서 따로 잰다. 실제 표면은 채점에만 쓴다.
 결과: results/voxel_stop/<이름>.json, .png
 """
@@ -23,7 +24,7 @@ from src.learning.fly import CENTER, SAFE_STOP, Drone, ease, load
 from src.learning.tank_env import DT, HALF, TURN_MAX, wrap
 from src.mapping.distance_map import FREE, UNKNOWN, VoxelSurface, covering_map
 from src.planning.cad import PITCH
-from src.sensors.scanner import CLIMB, FLIP, NAME, check_map
+from src.sensors.scanner import CLIMB, FLIP, NAME, SHIP, check_map
 
 ROOT = Path(__file__).resolve().parents[2]
 STOP, LOW, HIGH = 1.0, 1.5, 8.0          # 표면에서 멈추는 거리, 점검 높이의 범위 (m)
@@ -57,6 +58,34 @@ def stops(surface, comp, count, seed=0, slope=0.35, gap=1.5):
         order.append(left.pop(k))
         here = order[-1][0]
     return order
+
+
+class Marks:
+    """멈출 자리와 지나온 길을 언리얼 화면에 그린다. 그림일 뿐이라 라이다에는 잡히지 않는다."""
+    GREEN, YELLOW, ORANGE, BLUE = [0.0, 1.0, 0.2, 1.0], [1.0, 0.9, 0.0, 1.0], [1.0, 0.35, 0.0, 1.0], [0.1, 0.4, 1.0, 1.0]
+
+    def __init__(self, c, plan):
+        self.c, self.plan, self.last = c, plan, None
+        self.ship = c.simGetObjectPose(SHIP).position.to_numpy_array()
+        c.simFlushPersistentMarkers()            # 앞에서 그린 것을 지운다
+        spots, ends = [self.at(p) for p, _ in plan], [self.at(p + way * STOP) for p, way in plan]
+        c.simPlotPoints(spots, self.GREEN, 20, is_persistent=True)
+        c.simPlotArrows(spots, ends, self.YELLOW, 4, 12, is_persistent=True)
+        c.simPlotStrings([str(k + 1) for k in range(len(plan))], [self.at(p + (0, 0, 0.25)) for p, _ in plan], 3, self.GREEN, 3600)
+
+    def at(self, p):
+        return airsim.Vector3r(*map(float, p * FLIP + self.ship))
+
+    def goal(self, k, color):
+        self.c.simPlotPoints([self.at(self.plan[k][0])], color, 30, is_persistent=True)
+
+    def path(self, p):
+        if self.last is not None and np.linalg.norm(p - self.last) > 1.5:
+            self.last = None                     # 드론을 옮긴 곳은 잇지 않는다
+        if self.last is None or np.linalg.norm(p - self.last) > 0.15:
+            if self.last is not None:
+                self.c.simPlotLineList([self.at(self.last), self.at(p)], self.BLUE, 4, is_persistent=True)
+            self.last = p.copy()
 
 
 class Inspector(Drone):
@@ -103,13 +132,14 @@ class Inspector(Drone):
         return d
 
 
-def visit(drone, policy, goal, way, safe):
+def visit(drone, policy, goal, way, safe, marks):
     """반환: (끝난 이유, 경로, 멈춘 뒤의 기록)"""
     began, track, held, calm = time.time(), [], [], None
     settling = False
     while True:
         tick = time.time()
         drone.sense()
+        marks.path(drone.at)
         track.append((tick - began, *drone.at, *drone.p, drone.gap))
         if drone.c.simGetCollisionInfo(NAME).time_stamp != drone.hit:
             return "충돌", track, held
@@ -203,11 +233,13 @@ def main():
         from src.localization.online import SlamScanner
         c.hoverAsync(vehicle_name=NAME).join()
         scanner = SlamScanner(c)
-    drone, done = Inspector(c, surface, scanner), []
+    drone, done, marks = Inspector(c, surface, scanner), [], Marks(c, plan)
     drone.hit = c.simGetCollisionInfo(NAME).time_stamp
     try:
         for k, (goal, way) in enumerate(plan):
-            done.append(visit(drone, policy, goal, way, not a.no_safe))
+            marks.goal(k, marks.ORANGE)
+            done.append(visit(drone, policy, goal, way, not a.no_safe, marks))
+            marks.goal(k, marks.GREEN)
             end, track, held = done[-1]
             print(f"{k + 1:2d}. {end}  {track[-1][0]:4.1f}초" + (f"  복셀 표면까지 {np.mean([h[6] for h in held]):.2f} m" if held else ""), flush=True)
             if end == "충돌":
