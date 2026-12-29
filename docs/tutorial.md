@@ -148,7 +148,7 @@ python -m src.mapping.fuse_depth
 | 라이다만 | 92.7% | 97.1% |
 | 라이다 + 카메라 2대 | 98.2% | 99.0% |
 
-카메라 영상을 눈으로 보려면 `python -m src.sensors.camera_viewer`를 실행한다 (`S` 저장, `Q` 끝내기). 기록할 때는 끈다.
+라이다와 카메라를 한 창에서 보려면 드론이 바닥에 있을 때 `python -m src.sensors.camera_viewer`를 실행한다 (`S` 저장, `Q` 끝내기). 기록할 때는 끈다.
 
 ### 두 논문과 비교
 

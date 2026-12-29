@@ -580,7 +580,7 @@ cd c:\dev\ship_inspection
 | SLAM용 촘촘한 기록 | `python -m src.sensors.auto_scan --dense` |
 | 라이다와 카메라 깊이를 함께 기록 | `python -m src.sensors.auto_scan 1 --dense --depth` |
 | 라이다와 카메라 2대를 합친 지도 | `python -m src.mapping.fuse_depth` |
-| 카메라 영상 보기 | `python -m src.sensors.camera_viewer` |
+| 라이다와 카메라를 한 창에서 보기 | `python -m src.sensors.camera_viewer` |
 | 원래 선박에 배관 임시로 넣기 / 빼기 | `python -m src.simulator.add_obstacles` / `--remove` |
 
 **계산 (언리얼 없이)**
