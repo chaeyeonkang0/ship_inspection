@@ -3,6 +3,7 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+import airsim
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -10,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "Drone1"
 SHIP = "NTNU_BallastTank"
 SPEED, CLIMB = 1.0, 0.3          # 최고 속도: 수평, 상하 (m/s). Cooperative UAVs(arXiv 2502.20326)의 드론과 같다
+UNDER = 0.1                      # 드론 중심에서 아래 카메라까지 (m), depth.py와 같다
 SCAN_EVERY = 0.5                 # 이만큼 움직일 때마다 스캔 저장 (m)
 DENSE_EVERY = 0.09               # 촘촘한 기록: 라이다가 새로 돌 때마다 (초당 약 10장)
 FLIP = np.array([1.0, -1.0, -1.0])       # NED <-> 선박 좌표
@@ -45,6 +47,8 @@ def state(c):
 class Scanner:
     def __init__(self, c, dense=False):
         self.c, self.dense = c, dense
+        self.altimeter = None            # 촘촘한 기록에서 고도를 재는 DepthAltimeter (auto_scan.py가 넣는다)
+        self.turn = 0.0                  # 날면서 도는 빠르기 (도/초). 깊이 카메라로 사방을 볼 때 쓴다
         ship = c.simGetObjectPose(SHIP).position.to_numpy_array()
         # 드론 좌표(state, 라이다)의 원점은 맵 원점과 다르다. 그 차이를 재서 보정한다
         shift = c.simGetObjectPose(NAME).position.to_numpy_array() - state(c)[0]
@@ -96,8 +100,8 @@ class Scanner:
         self.stamps.append(scan[0])
         self.points.append(scan[1])
         self.poses.append(scan[2])
-        if self.dense:                               # 고도 센서, 기압계, 참값 속도 (채점용)
-            floor = self.c.getDistanceSensorData("Altimeter", NAME).distance
+        if self.dense:                               # 아래 카메라의 고도, 기압계, 참값 속도 (채점용)
+            floor = self.altimeter.check().height - UNDER    # 바닥에서 아래 카메라까지
             baro = self.c.getBarometerData("", NAME).altitude
             self.extra.append((floor, baro, *(state(self.c)[1] * FLIP)))
 
@@ -122,7 +126,7 @@ class Scanner:
             if dist < tol and np.linalg.norm(v) < 0.6:
                 return
             cmd = limit(error * 0.8) * FLIP
-            self.c.moveByVelocityAsync(*map(float, cmd), 0.5, vehicle_name=NAME)
+            self.c.moveByVelocityAsync(*map(float, cmd), 0.5, yaw_mode=airsim.YawMode(True, self.turn), vehicle_name=NAME)
             if self.c.simGetCollisionInfo(NAME).time_stamp != self.hit_time:
                 raise RuntimeError(f"충돌: 위치 {self.position().round(2)}")
             if record:

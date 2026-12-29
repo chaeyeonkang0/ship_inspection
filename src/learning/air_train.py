@@ -8,7 +8,7 @@
   행동 3개: 전진, 회전, 상하        관측: 2D의 45개 + 목표까지 높이 차, 상하 속도, 위와 아래의 빈 거리, 직전 상하 행동
   보상: 기준 논문과 같은 1 - sum((a - a*)^2) (-1.5~1), 도착 +2, 충돌 -2.  a*는 속도를 넣은 포텐셜(potential)
 학습은 2~8번 구획, 채점은 학습에 쓰지 않은 1번 구획의 같은 목표 20곳에서 한다. 안전장치는 쓰지 않는다.
-위치와 속도는 시뮬레이터 참값이고, 물체의 위치는 라이다와 고도 센서로만 본다.
+위치와 속도는 시뮬레이터 참값이고, 물체의 위치는 라이다와 아래 카메라로만 본다.
 결과: results/learning_air/<이름>.json, 신경망과 경험은 data/learning_air/
 """
 import argparse
@@ -27,6 +27,7 @@ from src.learning.fly import REACH, ROOT, Drone, ease
 from src.learning.tank_env import DT, OBS, SIGHT, TURN_MAX, wrap
 from src.learning.train import BATCH, NOISE, Learner, net, stay_awake
 from src.mapping.distance_map import OCCUPIED, VoxelSurface, covering_map
+from src.sensors.depth import UNDER, DepthAltimeter
 from src.sensors.scanner import CLIMB, FLIP, NAME, check_map
 
 TOP, LIMIT = 1.0, 25.0                   # 최고 속도 (m/s), 목표 하나의 제한 시간 (s)
@@ -56,6 +57,7 @@ class Places:
 class Pilot(Drone):
     def __init__(self, c):
         super().__init__(c)
+        self.altimeter = DepthAltimeter()
         self.recent, self.below, self.old = deque(maxlen=25), deque(maxlen=5), None
         self.last = np.zeros(3)
 
@@ -65,7 +67,7 @@ class Pilot(Drone):
         if self.points is not self.old:          # 새 스캔. 라이다는 위아래 15도만 보므로 지나온 스캔으로 위아래를 안다
             self.old = self.points
             self.recent.append(self.points[np.linalg.norm(self.points - self.p, axis=1) < 4])
-        self.below.append(self.c.getDistanceSensorData("Altimeter", NAME).distance + 0.1)
+        self.below.append(self.altimeter.check().distance + UNDER)
         p = np.concatenate(self.recent) - self.p if self.recent else np.zeros((0, 3))
         z = p[np.hypot(p[:, 0], p[:, 1]) < 0.7, 2]
         self.up = min(z[z > 0.25].min(initial=SIGHT), SIGHT)

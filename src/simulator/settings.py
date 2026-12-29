@@ -7,22 +7,24 @@ lidar = {"SensorType": 6, "Enabled": True, "NumberOfChannels": 16,
          "HorizontalFOVStart": -180, "HorizontalFOVEnd": 180,
          "X": 0, "Y": 0, "Z": -0.3, "Roll": 0, "Pitch": 0, "Yaw": 0,
          "DrawDebugPoints": False, "DataFrame": "SensorLocalFrame"}
-# 드론 아래 0.1 m에서 바닥까지의 거리를 재는 고도 센서. 잡음은 AirSim 기본값 (표준편차 약 0.2 m)
-altimeter = {"SensorType": 5, "Enabled": True, "MinDistance": 0.2, "MaxDistance": 40,
-             "X": 0, "Y": 0, "Z": 0.1, "Roll": 0, "Pitch": -90, "Yaw": 0, "DrawDebugPoints": False}
-# RealSense D455: 깊이 848x480, 가로 시야각 87도. 앞 1대, 고도를 재는 아래 1대 (Cooperative UAVs와 같은 구성)
-def d455(**place):
-    return {"CaptureSettings": [{"ImageType": t, "Width": 848, "Height": 480, "FOV_Degrees": 87} for t in (0, 1)],
+# RealSense D455 3대: 가로 시야각 87도. Z는 아래가 +, Pitch -90은 바로 아래다.
+#   Front   앞. 벽 확인: 컬러 + 깊이
+#   Down    아래쪽 몸체 가운데. 바닥과 보강재 확인: 컬러 + 깊이
+#   Height  아래쪽 몸체 뒤쪽. 고도 측정 전용: 깊이만 (Cooperative UAVs와 같은 방식, sensors/depth.py). 레이저 거리 센서는 쓰지 않는다
+# 깊이는 424x240 (D455가 지원하는 작은 크기. 848x480은 받는 동안 라이다가 초당 1.6장으로 느려진다)
+def d455(photo=(848, 480), **place):
+    sizes = {0: photo, 1: (424, 240)}
+    return {"CaptureSettings": [{"ImageType": t, "Width": w, "Height": h, "FOV_Degrees": 87} for t, (w, h) in sizes.items()],
             "X": 0, "Y": 0, "Z": 0, "Roll": 0, "Pitch": 0, "Yaw": 0, **place}
 
 
-cameras = {"Front": d455(X=0.3), "Down": d455(Z=0.1, Pitch=-90)}
+cameras = {"Front": d455(X=0.3), "Down": d455((1280, 720), Z=0.1, Pitch=-90), "Height": d455(X=-0.15, Z=0.1, Pitch=-90)}
 # 언리얼 화면 아래의 작은 창. 1: 앞 카메라 깊이, 2: 아래 카메라, 3: 앞 카메라, 0: 모두 켜고 끄기
 windows = [{"WindowID": i, "CameraName": camera, "ImageType": kind, "VehicleName": "Drone1", "Visible": False}
            for i, (camera, kind) in enumerate((("Front", 3), ("Down", 0), ("Front", 0)))]
 settings = {"SettingsVersion": 1.2, "SimMode": "Multirotor", "SubWindows": windows,
             "Vehicles": {"Drone1": {"VehicleType": "SimpleFlight", "AutoCreate": True, "Cameras": cameras,
-                                    "Sensors": {"Lidar1": lidar, "Altimeter": altimeter}}}}
+                                    "Sensors": {"Lidar1": lidar}}}}
 
 home = Path.home()
 folders = [home / "Documents", home / "OneDrive" / "Documents", home / "OneDrive" / "문서"]

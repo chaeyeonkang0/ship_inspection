@@ -3,7 +3,7 @@
   python -m src.inspection.auto_inspect 1                 1번 구획의 네 벽 (약 15~20분)
   python -m src.inspection.auto_inspect 1 --walls left    왼쪽 벽만. left | right | front | back, 쉼표로 여러 개
   python -m src.inspection.auto_inspect 1 --plan          비행하지 않고 계획 그림만
-  --slam 을 붙이면 시뮬레이터 위치 대신 SLAM(라이다, 고도 센서, IMU)이 구한 위치와 속도로 난다.
+  --slam 을 붙이면 시뮬레이터 위치 대신 SLAM(라이다, 아래 카메라의 고도, IMU)이 구한 위치와 속도로 난다.
 
 1. 계획: CAD에서 벽마다 1 m 앞의 촬영 경로를 만든다 (사전 지도).
 2. 이동: 구획 사이는 CAD 위에서 A*로 통로를 찾아간다.

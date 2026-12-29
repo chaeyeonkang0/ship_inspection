@@ -7,7 +7,7 @@
 ① odometry: 새 스캔을 지금까지 스캔으로 만든 지역 지도에 맞춘다. CAD도 참값도 쓰지 않는다.
 ② cad:      직전 이동량으로 예측한 다음 CAD 표면에 맞춘다 (①은 쓰지 않는다). CAD에 없는 배관의 점은 걸러진다.
             보강재가 2 m 간격이라 2 m 위아래로 틀려도 CAD에 거의 똑같이 붙는다. 그래서 드론이 그 시간에
-            갈 수 없는 거리의 답은 버린다. 고도 센서가 기록되어 있으면 높이가 크게 다른 답에 벌점을 준다.
+            갈 수 없는 거리의 답은 버린다. 고도(아래 카메라의 깊이)가 기록되어 있으면 높이가 크게 다른 답에 벌점을 준다.
 둘 다 점-평면 ICP이고 출발 자세만 참값으로 준다. 참값은 그 밖에는 채점에만 쓴다.
 결과: results/localization/<스캔 폴더명>/  trajectory.csv, report.txt, error.png
 """
@@ -27,7 +27,7 @@ LOCAL = 20.0                     # 지역 지도 반경 (m)
 GATES = [0.8, 0.5, 0.3, 0.3, 0.2, 0.2, 0.15, 0.1, 0.1, 0.1]      # 반복마다 짝으로 인정하는 거리 (m)
 GOOD = 0.93                      # CAD에 붙는 점의 비율(fit)이 이 이상이면 다른 출발점은 보지 않는다
 TOP_SPEED, SLACK = 2.3, 0.15     # 드론의 최고 속도 (m/s)와 여유 (m): 한 스캔 사이에 움직일 수 있는 한계
-ALT_UP, ALT_GATE = 0.4, 0.8      # 고도 센서에서 라이다까지의 높이, 고도와 이만큼 다르면 의심한다 (m)
+ALT_UP, ALT_GATE = 0.4, 0.8      # 고도를 재는 곳(아래 카메라)에서 라이다까지의 높이, 고도와 이만큼 다르면 의심한다 (m)
 SPEED_WINDOW = 0.8               # 속도를 구할 때 쓰는 최근 시간 (s)
 REACH = 1.0                      # 그 한계의 최댓값 (m). 스캔을 0.5 m마다 남기므로 충분하고, 보강재 간격 2 m보다 작다
 
@@ -128,7 +128,7 @@ class Tracker:
         self.past, self.heights = [(stamp, pose[:3, 3])], []
 
     def update(self, points, stamp, height=None):
-        """points: 센서 좌표, stamp: ns, height: 고도 센서 값 (m). 반환: CAD에 붙은 점의 비율(fit)"""
+        """points: 센서 좌표, stamp: ns, height: 아래 카메라로 잰 고도 (m). 반환: CAD에 붙은 점의 비율(fit)"""
         far = np.linalg.norm(points, axis=1)
         p = thin(points[(far > RANGE[0]) & (far < RANGE[1])].astype(float), 0.1)
         some = p[self.rng.choice(len(p), min(QUERY, len(p)), replace=False)]

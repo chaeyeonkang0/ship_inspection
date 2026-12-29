@@ -3,14 +3,14 @@
   python -m src.simulator.check_drone
 
 1. 제자리에 떠 있을 때 흔들림   2. 1 m/s로 가다 멈추기 3번: 반응 시간 tau, 감속도 b, 멈출 때까지 간 거리
-3. 카메라 두 대의 깊이 영상과, 아래 카메라로 잰 고도   4. 라이다가 초당 몇 장, 몇 점 나오는지
+3. 앞 카메라의 깊이 영상과 아래 카메라의 사진, 고도용 카메라로 잰 고도   4. 라이다가 초당 몇 장, 몇 점 나오는지
 결과: results/drone/check.json, camera.png
 """
 import json
 import time
 import airsim
 import numpy as np
-from src.sensors.depth import DepthCamera, altitude
+from src.sensors.depth import DepthAltimeter, DepthCamera
 from src.sensors.scanner import FLIP, NAME, ROOT, Scanner, check_map, state
 
 LOW, HIGH = np.array([-3.0, 1.0, 3.0]), np.array([3.0, 1.0, 3.0])        # 왕복할 두 곳 (선박 좌표)
@@ -73,10 +73,18 @@ def main():
     out["lidar_per_second"], out["lidar_points"] = scans / 5, float(np.mean(sizes))
     eyes = DepthCamera()
     t0 = time.time()
-    front, down = eyes.read("Front", "Down")
+    front, = eyes.read("Front")
     out["camera_seconds"] = time.time() - t0
     out["camera_size"] = [front.shape[1], front.shape[0]]
-    out["height_true"], out["height_camera"] = float(s.position()[2]), altitude(down) + 0.1
+    photo = c.simGetImages([airsim.ImageRequest("Down", airsim.ImageType.Scene, False, False)], NAME)[0]
+    down = np.frombuffer(photo.image_data_uint8, np.uint8).reshape(photo.height, photo.width, 3)[..., ::-1]
+    altimeter, t0 = DepthAltimeter(), time.time()
+    while time.time() - t0 < 4:
+        c.moveByVelocityAsync(0, 0, 0, 0.5, vehicle_name=NAME)
+        time.sleep(0.1)
+    out["height_true"], out["height_camera"] = float(s.position()[2]), altimeter.check().height
+    out["height_per_second"] = altimeter.count / (time.time() - t0)
+    altimeter.stop()
     c.landAsync(vehicle_name=NAME)
     folder = ROOT / "results" / "drone"
     folder.mkdir(parents=True, exist_ok=True)
@@ -85,8 +93,9 @@ def main():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(1, 2, figsize=(10, 3.4), constrained_layout=True)
-    for a, d, name in zip(ax, (front, down), ("Front depth (m)", "Down depth (m)")):
-        fig.colorbar(a.imshow(np.clip(d, 0, 10), cmap="viridis"), ax=a)
+    fig.colorbar(ax[0].imshow(np.clip(front, 0, 10), cmap="viridis"), ax=ax[0])
+    ax[1].imshow(down)
+    for a, name in zip(ax, ("Front depth (m)", "Down photo")):
         a.set_title(name)
         a.axis("off")
     fig.savefig(folder / "camera.png", dpi=110)

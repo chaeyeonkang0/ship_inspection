@@ -1,6 +1,6 @@
 """비행 중 SLAM. 시뮬레이터의 참값 대신 센서로 구한 위치와 속도로 난다.
 
-  라이다 + 고도 센서 -> CAD 정합 (별도 프로세스, 초당 몇 번)  -> 정확하지만 늦은 위치
+  라이다 + 아래 카메라의 고도 -> CAD 정합 (별도 프로세스, 초당 몇 번)  -> 정확하지만 늦은 위치
   IMU (가속도, 회전 속도)                                     -> 그 사이의 움직임
   둘을 합쳐 지금 순간의 위치와 속도를 낸다. 이 값은 다음 스캔을 맞출 때 출발점으로도 쓴다.
 
@@ -15,6 +15,7 @@ from collections import deque
 import airsim
 import numpy as np
 from src.localization.icp import FastTracker, rotation
+from src.sensors.depth import UNDER, DepthAltimeter
 from src.sensors.scanner import FLIP, NAME, Scanner, state
 
 PORT = int(os.environ.get("AIRSIM_PORT", 41451))
@@ -41,6 +42,7 @@ def worker(pipe, guesses, stop):
     cv2.setNumThreads(2)
     c = airsim.MultirotorClient(port=PORT, timeout_value=60)
     s = Scanner(c)
+    altimeter = DepthAltimeter()
     track, recent = None, deque(maxlen=300)
     pump(guesses, recent)
     while not stop.is_set():
@@ -53,7 +55,7 @@ def worker(pipe, guesses, stop):
             track = FastTracker(truth, stamp)        # 출발 자세만 참값
             pipe.send((stamp, points, truth, 1.0))
             continue
-        height = c.getDistanceSensorData("Altimeter", NAME).distance
+        height = altimeter.check().height - UNDER
         guess, gap = track.pose, np.inf
         end = time.time() + 0.1
         while time.time() < end:                 # 이 스캔을 찍은 순간의 IMU 예측 자세를 찾는다
