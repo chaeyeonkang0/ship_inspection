@@ -1,0 +1,15 @@
+{
+ "policy": "td3_potential_1_slow",
+ "map": "complex",
+ "safe": true,
+ "ease": true,
+ "top": 1.0,
+ "goals": 20,
+ "seed": 0,
+ "arrive": 19,
+ "crash": 0,
+ "late": 1,
+ "time": 10.332801178881997,
+ "nearest": 0.7649578166620397,
+ "fixed": 0.057068576840758875
+}

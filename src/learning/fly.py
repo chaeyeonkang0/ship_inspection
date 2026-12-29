@@ -6,6 +6,7 @@
   python -m src.learning.fly td3_none_3 --top 2 --goals 20
   python -m src.learning.fly td3_potential_0 --nets slow --complex     속도를 넣은 포텐셜로 학습한 정책, 복잡한 탱크
   --nets  progress: 목표에 가까워지면 점수를 주는 보상 (기본), slow: 거기에 목표 근처 감속을 더한 a*, old: 기준 논문의 보상
+  --ease  목표 근처에서 전진 속도를 줄인다. 학습에 쓴 a*와 같은 규칙이고, 기준 논문도 비행할 때 목표 근처의 속도를 조정했다
   --complex  NTNU_BallastTank_Complex 맵에서 난다. 목표점은 그 맵의 물체에서도 1.3 m 넘게 떨어진 곳으로 고른다
 
 높이 3 m에서 1번 구획 안의 무작위 목표점을 차례로 간다. 배관과 기둥의 위치는 드론에게 알려 주지 않고 라이다로만 본다.
@@ -143,7 +144,12 @@ class Drone:
         self.hit = self.c.simGetCollisionInfo(NAME).time_stamp
 
 
-def trip(drone, policy, goal, top, safe):
+def ease(a, dist, top):
+    """목표까지 남은 거리에 맞춰 전진을 제한한다. 그대로 두면 1 m/s에서 회전 반지름이 0.67 m라 목표 둘레를 돈다."""
+    return np.array([min(a[0], max(0.25, 0.9 * dist) / top), a[1]])
+
+
+def trip(drone, policy, goal, top, safe, slow=False):
     began, track, fixed = time.time(), [], 0
     while True:
         tick = time.time()
@@ -158,7 +164,10 @@ def trip(drone, policy, goal, top, safe):
             end = "시간 초과"
         if end:
             return end, np.array(track), fixed / len(track)
-        fixed += drone.command(np.clip(drone.decide(policy, goal, top), -1, 1), top, safe)
+        a = np.clip(drone.decide(policy, goal, top), -1, 1)
+        if slow:
+            a = ease(a, np.linalg.norm(goal - drone.p[:2]), top)
+        fixed += drone.command(a, top, safe)
         time.sleep(max(DT - (time.time() - tick), 0))
 
 
@@ -190,6 +199,7 @@ def main():
     ap.add_argument("--safe", action="store_true")
     ap.add_argument("--nets", choices=NETS, default="progress")
     ap.add_argument("--complex", action="store_true")
+    ap.add_argument("--ease", action="store_true")
     a = ap.parse_args()
     policy = a.policy if a.policy in REFERENCES else load(a.policy, a.nets)
     c = airsim.MultirotorClient(timeout_value=60)
@@ -203,7 +213,7 @@ def main():
     drone, points, trips = Drone(c), goals(a.goals, a.seed, things), []
     drone.put(points[0])
     for i, g in enumerate(points[1:]):
-        trips.append(trip(drone, policy, g, a.top, a.safe))
+        trips.append(trip(drone, policy, g, a.top, a.safe, a.ease))
         end, t, fixed = trips[-1]
         print(f"{i + 1:2d}. {end}  {t[-1, 0]:4.1f}초  최소 거리 {t[:, 6].min():.2f} m  높이 {t[:, 3].min():.1f}~{t[:, 3].max():.1f} m", flush=True)
         if end != "도착":
@@ -211,11 +221,11 @@ def main():
     c.hoverAsync(vehicle_name=NAME).join()
     ends = [t[0] for t in trips]
     took = [t[1][-1, 0] for t in trips if t[0] == "도착"]
-    r = dict(policy=a.policy + ("" if a.nets == "progress" or a.policy in REFERENCES else f"_{a.nets}"), map="complex" if a.complex else "pipes", safe=a.safe, top=a.top, goals=a.goals, seed=a.seed,
+    r = dict(policy=a.policy + ("" if a.nets == "progress" or a.policy in REFERENCES else f"_{a.nets}"), map="complex" if a.complex else "pipes", safe=a.safe, ease=a.ease, top=a.top, goals=a.goals, seed=a.seed,
              arrive=ends.count("도착"), crash=ends.count("충돌"), late=ends.count("시간 초과"),
              time=float(np.mean(took)) if took else None, nearest=float(min(t[1][:, 6].min() for t in trips)),
              fixed=float(np.mean([t[2] for t in trips])))
-    name = f"{r['policy']}{'_safe' if a.safe else ''}{'_complex' if a.complex else ''}_{a.top:g}"
+    name = f"{r['policy']}{'_ease' if a.ease else ''}{'_safe' if a.safe else ''}{'_complex' if a.complex else ''}_{a.top:g}"
     out = ROOT / "results" / "policy_flight"
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{name}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")

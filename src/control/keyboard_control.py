@@ -13,7 +13,7 @@ from src.sensors.scanner import Scanner, check_map, merge, new_folder
 
 SPEED = 0.5        # 기본 속도 (m/s)
 FAST = 1.0         # Shift를 누를 때 속도. 드론의 최고 속도
-CLIMB = 0.7        # 상승/하강 속도 (m/s)
+CLIMB = 0.3        # 상승/하강 속도 (m/s)
 TURN = 45          # 회전 속도 (도/s)
 STEP = 0.05        # 명령 주기 (s)
 
