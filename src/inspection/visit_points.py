@@ -189,12 +189,16 @@ class Visitor(Pilot):
         return appeared
 
     def go(self, goal, face, speed, tol=REACH):
-        """넓은 여유로 길을 찾고, 없으면 좁은 여유로 한 번 더 찾는다."""
-        for self.blocked in (self.wide, self.tight):
-            if super().go(goal, face, speed, tol):
-                self.blocked = self.wide
-                return True
-        self.blocked = self.wide
+        """넓은 여유로 길을 찾고, 없으면 좁은 여유로 한 번 더 찾는다. 그 사이에 새 물체를 찾았으면 다시 한다 (4번까지)."""
+        for _ in range(4):
+            known = len(self.new)
+            for self.blocked in (self.wide, self.tight):
+                if super().go(goal, face, speed, tol):
+                    self.blocked = self.wide
+                    return True
+            self.blocked = self.wide
+            if len(self.new) == known:
+                break
         return False
 
     def fly_to(self, goal, speed, face, shoot=False, tol=REACH):

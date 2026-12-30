@@ -293,6 +293,11 @@ python -m src.inspection.voxel_stop
    python -m src.inspection.two_drones --drone1 results\allocation\points_all\drone1.csv --drone2 results\allocation\points_all\drone2.csv
    ```
 
+   날고 있는 두 드론을 전체 선박 지도에서 보려면 명령 프롬프트를 하나 더 열어 실행한다. 보기만 하고 드론에 명령은 보내지 않는다.
+   ```
+   python -m src.inspection.live_map results\allocation\points_all\drone1.csv results\allocation\points_all\drone2.csv
+   ```
+
 지나온 길은 Drone1이 파란색, Drone2가 주황색이다. 결과는 `results\two_drones\<날짜_시각>\`의 `report.md`와 `path.png`다.
 
 ## 안 될 때
