@@ -64,10 +64,11 @@ class Marks:
     """멈출 자리와 지나온 길을 언리얼 화면에 그린다. 그림일 뿐이라 라이다에는 잡히지 않는다."""
     GREEN, YELLOW, ORANGE, BLUE = [0.0, 1.0, 0.2, 1.0], [1.0, 0.9, 0.0, 1.0], [1.0, 0.35, 0.0, 1.0], [0.1, 0.4, 1.0, 1.0]
 
-    def __init__(self, c, plan):
+    def __init__(self, c, plan, fresh=True):
         self.c, self.plan, self.last = c, plan, None
         self.ship = c.simGetObjectPose(SHIP).position.to_numpy_array()
-        c.simFlushPersistentMarkers()            # 앞에서 그린 것을 지운다
+        if fresh:
+            c.simFlushPersistentMarkers()        # 앞에서 그린 것을 지운다
         spots, ends = [self.at(p) for p, _ in plan], [self.at(p + way * STOP) for p, way in plan]
         c.simPlotPoints(spots, self.GREEN, 20, is_persistent=True)
         c.simPlotArrows(spots, ends, self.YELLOW, 4, 12, is_persistent=True)

@@ -62,7 +62,7 @@ class Pilot:
             return False
         self.world = scan[1] @ scan[2][:3, :3].T + scan[2][:3, 3]
         self.s.capture(scan)
-        ijk = self.cad.index(self.world)
+        ijk = self.cad.index(self.fixed(self.world))
         ijk = ijk[self.cad.inside(ijk)]
         ijk = ijk[~self.known[tuple(ijk.T)]]
         if not len(ijk):
@@ -79,6 +79,14 @@ class Pilot:
         near = near[self.cad.inside(near)]
         self.blocked[tuple(near.T)] = True
         return True
+
+    def fixed(self, points):
+        """지도에 넣을 점. 여러 대로 날 때는 다른 드론에 맞은 점을 뺀다 (visit_points.py)."""
+        return points
+
+    def spread(self, p, v):
+        """다른 드론과 가까워지는 속도를 줄인다. 한 대로 날 때는 그대로다 (visit_points.py)."""
+        return v
 
     def limit_vertical(self, p, vz):
         """드론 바로 위아래(반지름 0.6 m)에 물체가 있으면 멈출 수 있는 속도까지만."""
@@ -113,7 +121,7 @@ class Pilot:
                 moved_at, moved_from = time.time(), p
             elif time.time() - moved_at > 4:
                 raise Blocked
-            want = limit(error / dist * min(speed, max(0.25, 0.9 * dist)))
+            want = self.spread(p, limit(error / dist * min(speed, max(0.25, 0.9 * dist))))
             z = self.world[:, 2]                 # 바닥과 천장은 옆 장애물이 아니다. limit_vertical이 맡는다
             faces = nearest_faces(self.world[(z > FLOOR + 0.15) & (z < CEILING - 0.15)] - p)
             safe = safe_velocity(want[:2], v[:2], faces, D_STOP)

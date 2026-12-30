@@ -13,30 +13,31 @@
 위치와 속도는 시뮬레이터 참값이다. 결과: results/visit_points/<날짜_시각>/ report.md, path.png, track.csv
 """
 import argparse
-import csv
+import os
 import sys
 import time
 from pathlib import Path
 import airsim
 import numpy as np
+from src.allocation.visits import read_points
+from src.control.apf import A_BRAKE, TAU
 from src.control.avoid import nearest_faces, safe_velocity
+from src.control.reference_action import D0, ETA, F_MAX, RHO_MIN
 from src.inspection.auto_inspect import CEILING, D_STOP, FLOOR, GATE_SIDE, GATE_Z, Blocked, Pilot
 from src.inspection.voxel_stop import Marks
 from src.learning.fly import Drone, ease, load
 from src.learning.tank_env import DT, TURN_MAX
 from src.planning.cad import FIRST, LOW, PITCH, VOXEL, CadMap, clear_line, find_path
-from src.sensors.scanner import CLIMB, FLIP, NAME, Scanner, check_map
+from src.sensors.scanner import CLIMB, FLIP, NAME, Scanner, check_map, limit
 
 ROOT = Path(__file__).resolve().parents[2]
 TIGHT = 0.75                             # 길이 없을 때 새 물체와의 여유를 0.95 m에서 여기까지 줄인다. 안전장치의 0.7 m보다 크다
 TOP, REACH, HOLD = 1.0, 0.25, 2.0        # 최고 속도 (m/s), 도착으로 보는 거리 (m), 지점에 머무는 시간 (s)
 START = np.array([FIRST, 0.0, 3.0])      # --plan에서 출발로 보는 곳
-
-
-def read_points(path):
-    with open(path, encoding="utf-8-sig") as f:
-        rows = list(csv.DictReader(line for line in f if line.strip() and not line.startswith("#")))
-    return [(r["name"], np.array([float(r[k]) for k in "xyz"])) for r in rows]
+APART, NOTICE = 1.8, 6.0                 # brake: 두 드론 중심 사이의 최소 거리, 서로 조심하기 시작하는 거리 (m). 드론 폭은 1.0 m
+PEER = 0.8                               # 다른 드론을 이 반지름의 장애물로 본다 (m). 드론 반지름 0.5 + 여유 0.3
+PEER_RULE = os.environ.get("PEER_RULE", "potential")
+PORT = int(os.environ.get("AIRSIM_PORT", 41451))
 
 
 def comp_of(x):
@@ -65,16 +66,120 @@ def length(line):
     return np.linalg.norm(np.diff(np.array(line), axis=0), axis=1).sum()
 
 
+class Team:
+    """두 드론이 서로 알려 주는 것: 위치와 속도, 통로를 누가 쓰는지. spots와 owner는 두 프로그램이 함께 보는 메모리다."""
+    def __init__(self, me, spots, owner):
+        self.me, self.spots, self.owner, self.held, self.through = me, spots, owner, None, False
+
+    @staticmethod
+    def gate(p):
+        """점 p에서 가장 가까운 통로 번호 (0: 1번과 2번 구획 사이)"""
+        return int(round((p[0] - FIRST) / PITCH - 0.5))
+
+    def tell(self, p, v):
+        with self.spots.get_lock():
+            self.spots[self.me * 7:self.me * 7 + 7] = [*map(float, p), *map(float, v), 1.0]
+        if self.through and abs(p[0] - (FIRST + PITCH * (self.held + 0.5))) > 2:       # 통로 앞을 벗어났으면 놓는다
+            self.drop()
+
+    def peer(self):
+        with self.spots.get_lock():
+            s = np.array(self.spots[(1 - self.me) * 7:(1 - self.me) * 7 + 7])
+        return (s[:3], s[3:6]) if s[6] else None
+
+    def take(self, gate):
+        with self.owner.get_lock():
+            if self.owner[gate] not in (-1, self.me):
+                return False
+            self.owner[gate] = self.me
+        if self.held not in (None, gate):
+            self.drop()
+        self.held, self.through = gate, False
+        return True
+
+    def passed(self):
+        self.through = True
+
+    def drop(self):
+        if self.held is not None:
+            with self.owner.get_lock():
+                self.owner[self.held] = -1
+        self.held, self.through = None, False
+
+
 class Visitor(Pilot):
-    def __init__(self, c, cad, policy, marks):
+    def __init__(self, c, cad, policy, marks, team=None):
         super().__init__(c, cad, Scanner(c))
-        self.policy, self.marks, self.body = policy, marks, Drone(c)
+        self.policy, self.marks, self.body, self.team, self.waited, self.speed = policy, marks, Drone(c), team, 0.0, np.zeros(3)
         self.body.s.read = lambda: None                  # 라이다는 look()에서 한 번만 읽는다
         self.wide, self.tight = self.blocked, self.blocked.copy()
+        r = int(APART / VOXEL)
+        ball = np.argwhere(np.ones((2 * r + 1,) * 3)) - r
+        self.peer_ball = ball[np.linalg.norm(ball, axis=1) * VOXEL < APART]
         self.near_ball = self.ball[np.linalg.norm(self.ball, axis=1) * VOXEL < TIGHT]
         self.fails, self.flown, self.gate, self.replans = 0, dict(policy=0.0, gate=0.0, rule=0.0), False, 0
 
+    def fixed(self, points):
+        peer = self.team and self.team.peer()
+        return points if peer is None else points[np.linalg.norm(points - peer[0], axis=1) > 0.9]
+
+    def spread(self, p, v):
+        """다른 드론도 장애물로 보고, 벽과 같은 속도 포텐셜로 밀어낸다 (reference_action.py의 potential).
+        v에는 벽 앞에서 쓰는 내 속도 대신, 두 드론이 서로 다가가는 상대 속도를 넣는다. 정면으로 마주 오면 힘이 맞서
+        멈출 수 있어서, 밀릴 때 서로 오른쪽으로 비키는 속도를 조금 더한다.
+        PEER_RULE  potential (기본) | static: 속도항을 뺀 것 | brake: 포텐셜 대신 둘이 함께 멈출 수 있는 속도로 줄이기 (비교용)
+        """
+        peer = self.team and self.team.peer()
+        if peer is None:
+            return v
+        off = peer[0] - p
+        d = max(np.linalg.norm(off), 0.01)
+        if d > NOTICE:
+            return v
+        n = off / d
+        if PEER_RULE != "brake":
+            closing = max((self.speed - peer[1]) @ n, 0.0) if PEER_RULE == "potential" else 0.0
+            rho = max(d - PEER - (closing * TAU + closing ** 2 / (2 * A_BRAKE)), RHO_MIN)
+            push = min(ETA * (1 / rho - 1 / D0) / rho ** 2, F_MAX) if rho < D0 else 0.0
+            return self.clear_of_map(p, limit(v - push * n + min(push, 0.3) * np.array([n[1], -n[0], 0.0]))) if push else v
+        room = max(d - APART, 0.0) / 2                   # 남은 거리를 둘이 반씩 쓴다
+        allow = A_BRAKE * (-TAU + np.sqrt(TAU ** 2 + 2 * room / A_BRAKE)) - min(max(APART - d, 0.0), 0.3)
+        over = v @ n - allow
+        if over <= 0:
+            return v
+        return self.clear_of_map(p, v - over * n + (0.3 * np.array([n[1], -n[0], 0.0]) if over > 0.1 and d < APART + 1 else 0.0))
+
+    def clear_of_map(self, p, v):
+        """밀린 속도로 1초 안에 닿을 곳이 지도에서 막혀 있으면 그 성분을 뺀다. 라이다는 위아래 15도만 봐서, 옆 아래의 보강재를 못 본다."""
+        ahead = (1.0,) if self.tight[tuple(self.cad.index(p))] else (0.3, 0.6, 1.0)      # 이미 여유 거리 안이면 빠져나가는 쪽만 허용한다
+        def free(u):
+            ijk = self.cad.index(p + np.outer(ahead, u))
+            return self.cad.inside(ijk).all() and not self.tight[tuple(ijk.T)].any()
+        x, y, z = v
+        return next((u for u in map(np.array, ((x, y, z), (x, y, 0.0), (x, 0.0, z), (0.0, y, z), (x, 0.0, 0.0), (0.0, y, 0.0), (0.0, 0.0, z))) if free(u)), v * 0)
+
+    def think(self, work, *args):
+        """길을 찾을 때 가까이 있는 다른 드론을 막힌 곳으로 본다. 그 때문에 길이 없으면 비킬 때까지 기다린다."""
+        if self.team is None or work is not find_path:
+            return super().think(work, *args)
+        cad, blocked, start, goal = args
+        for _ in range(15):
+            peer, now = self.team.peer(), blocked
+            if peer is not None and np.linalg.norm(peer[0] - start) < NOTICE:
+                cells = cad.index(peer[0]) + self.peer_ball
+                now = blocked.copy()
+                now[tuple(cells[cad.inside(cells)].T)] = True
+            path = super().think(work, cad, now, start, goal)
+            if path is not None or now is blocked:
+                return path
+            self.stay(start, 2.0)
+            start = self.s.position()
+        return None
+
     def look(self):
+        if self.team:
+            p, self.speed = self.s.motion()
+            self.team.tell(p, self.speed)
         known, now, self.blocked = len(self.new), self.blocked, self.wide
         appeared = super().look()                        # 새 물체를 넓은 여유로 wide에 넣는다
         self.blocked = now
@@ -140,6 +245,9 @@ class Visitor(Pilot):
                 if abs(off[2]) > 0.3:                    # 비스듬한 길에서 수평으로만 앞서가면 길을 벗어난다
                     a[0] = min(a[0], max(0.2, CLIMB * flat / abs(off[2])) / TOP)
                 want, turn, b.last = a[0] * TOP * np.array([np.cos(b.yaw), np.sin(b.yaw)]), a[1] * TURN_MAX, a
+            want = self.spread(b.p, np.r_[want, climb])
+            climb = self.limit_vertical(b.p, float(np.clip(want[2], -CLIMB, CLIMB)))
+            want = want[:2]
             z = self.world[:, 2]
             faces = nearest_faces(self.world[(z > FLOOR + 0.15) & (z < CEILING - 0.15)] - b.p)
             safe = safe_velocity(want, b.v, faces, D_STOP)
@@ -153,9 +261,14 @@ class Visitor(Pilot):
         face = np.array([1.0, 0.0])
         for i, q in enumerate(gates(self.s.position(), goal)):
             self.fails, self.gate = 0, i % 2 == 1        # 통로를 건너는 구간만 규칙으로
+            if self.team and i % 2 == 0 and not self.ask(q):
+                self.gate = False
+                return "통로를 다른 드론이 막음"
             if not self.go(q, face, TOP, 0.12):
                 self.gate = False
                 return "통로 막힘"
+            if self.team and i % 2 == 1:
+                self.team.passed()
         self.gate, self.fails = False, 0
         if self.tight[tuple(self.cad.index(goal))]:
             return "지점이 물체에 막힘"
@@ -163,15 +276,44 @@ class Visitor(Pilot):
             return "지점이 물체에 막힘" if self.tight[tuple(self.cad.index(goal))] else "길 없음"
         return "도착"
 
-    def hold(self, goal):
-        """지점에 머물며 벗어난 거리(m)를 잰다."""
-        out, end = [], time.time() + HOLD
+    def ask(self, front):
+        """통로를 맡는다. 다른 드론이 쓰고 있으면 구획 옆쪽으로 비켜서 기다린다."""
+        gate, began, aside = Team.gate(front), time.time(), False
+        while not self.team.take(gate):
+            here = self.s.position()
+            if not aside:                                # 통로 앞을 비운다. 앞에서 지나온 통로도 놓는다
+                aside = True
+                if abs(here[1]) < 1.8:
+                    self.go(np.array([FIRST + PITCH * comp_of(here[0]), 2.0 if NAME == "Drone1" else -2.0, GATE_Z]), np.array([1.0, 0.0]), TOP)
+                    here = self.s.position()
+                self.team.drop()
+            self.stay(here, 0.5)
+            if time.time() - began > 120:
+                return False
+        self.waited += time.time() - began if aside else 0
+        return True
+
+    def stay(self, goal, seconds):
+        """그 자리에 머문다. 반환: 잴 때마다의 벗어난 거리 (m)"""
+        out, end = [], time.time() + seconds
         while time.time() < end:
             p, v = self.s.motion()
             u = np.clip(0.8 * (goal - p) - 0.3 * v, -0.3, 0.3)
+            if self.team:
+                self.look()
+                z = self.world[:, 2]
+                faces = nearest_faces(self.world[(z > FLOOR + 0.15) & (z < CEILING - 0.15)] - p) if len(z) else []
+                u = self.spread(p, u)
+                u = np.r_[safe_velocity(u[:2], v[:2], faces, D_STOP), self.limit_vertical(p, u[2])]
+                self.track.append((time.time(), *p, *v, min((d for d, _ in faces), default=np.nan)))
             self.c.moveByVelocityAsync(*map(float, u * FLIP), 0.5, vehicle_name=NAME)
             out.append(np.linalg.norm(goal - p))
             time.sleep(0.05)
+        return out
+
+    def hold(self, goal):
+        """지점에 머물며 벗어난 거리(m)를 잰다."""
+        out = self.stay(goal, HOLD)
         return float(np.mean(out[len(out) // 2:]))
 
 
@@ -213,6 +355,28 @@ def draw(path, cad, points, lines, track=(), new=(), ends=None):
     plt.close(fig)
 
 
+def tour(drone, points):
+    """지점들을 순서대로 들른다. 반환: 지점마다 (이름, 결과, 걸린 시간, 벗어난 거리), 중단한 이유"""
+    rows, stopped = [], ""
+    try:
+        for k, (name, p) in enumerate(points):
+            t = time.time()
+            drone.marks.goal(k, Marks.ORANGE)
+            end = drone.visit(p)
+            off = drone.hold(p) if end == "도착" else None
+            if end == "도착":
+                drone.marks.goal(k, Marks.GREEN)
+            rows.append((name, end, time.time() - t, off))
+            print(f"{NAME} {k + 1:2d}. {name:14s} {end}  {rows[-1][2]:.0f}초" + (f"  지점에서 {off * 100:.0f} cm" if off is not None else ""), flush=True)
+    except (KeyboardInterrupt, RuntimeError) as e:
+        stopped = str(e) or "사용자가 멈춤"
+        rows.append((points[len(rows)][0], "충돌" if stopped.startswith("충돌") else "멈춤", time.time() - t, None))
+        print(NAME, "중단:", stopped, flush=True)
+    finally:
+        drone.c.hoverAsync(vehicle_name=NAME)
+    return rows + [(n, "가지 못함", 0.0, None) for n, _ in points[len(rows):]], stopped
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--points", default=str(ROOT / "model" / "points.csv"))
@@ -251,25 +415,9 @@ def main():
     if c.getMultirotorState(NAME).landed_state == airsim.LandedState.Landed:
         c.takeoffAsync(vehicle_name=NAME).join()
     drone = Visitor(c, cad, None if a.rule else load(a.policy, a.nets), Marks(c, [(p, np.array([0, 0, -0.3])) for _, p in points]))
-    rows, began, stopped = [], time.time(), ""
-    try:
-        for k, (name, p) in enumerate(points):
-            t = time.time()
-            drone.marks.goal(k, Marks.ORANGE)
-            end = drone.visit(p)
-            off = drone.hold(p) if end == "도착" else None
-            if end == "도착":
-                drone.marks.goal(k, Marks.GREEN)
-            rows.append((name, end, time.time() - t, off))
-            print(f"{k + 1:2d}. {name:14s} {end}  {rows[-1][2]:.0f}초" + (f"  지점에서 {off * 100:.0f} cm" if off is not None else ""), flush=True)
-    except (KeyboardInterrupt, RuntimeError) as e:
-        stopped = str(e) or "사용자가 멈춤"
-        rows.append((points[len(rows)][0], "충돌" if stopped.startswith("충돌") else "멈춤", time.time() - t, None))
-        print("중단:", stopped)
-    finally:
-        c.hoverAsync(vehicle_name=NAME)
+    began = time.time()
+    rows, stopped = tour(drone, points)
     took = time.time() - began
-    rows += [(n, "가지 못함", 0.0, None) for n, _ in points[len(rows):]]
     track = np.array(drone.track)
     if len(track):
         track[:, 0] -= track[0, 0]

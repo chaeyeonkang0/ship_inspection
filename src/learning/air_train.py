@@ -5,6 +5,7 @@
 
 출발점과 목표점은 SLAM으로 만든 복셀맵에서 뽑는다. 모두 복셀 표면에서 1 m 떨어진 자리다. 비행 중에는 지도가 아니라 라이다로 피한다.
 2D에서 학습한 정책(--start, 기본 td3_potential_1)에서 시작해 상하 움직임을 더한다.
+정책은 critic의 점수를 따라가면서, a*를 직접 따라 하는 항(--follow)도 함께 배운다. 이 항이 없는 첫 학습은 350번까지 충돌이 늘었다.
   행동 3개: 전진, 회전, 상하        관측: 2D의 45개 + 목표까지 높이 차, 상하 속도, 위와 아래의 빈 거리, 직전 상하 행동
   보상: 기준 논문과 같은 1 - sum((a - a*)^2) (-1.5~1), 도착 +2, 충돌 -2.  a*는 속도를 넣은 포텐셜(potential)
 학습은 2~8번 구획, 채점은 학습에 쓰지 않은 1번 구획의 같은 목표 20곳에서 한다. 안전장치는 쓰지 않는다.
@@ -33,7 +34,8 @@ from src.sensors.scanner import CLIMB, FLIP, NAME, check_map
 TOP, LIMIT = 1.0, 25.0                   # 최고 속도 (m/s), 목표 하나의 제한 시간 (s)
 RISE, SPOTS = 2.0, 80                    # 한 번에 바뀌는 높이의 최댓값 (m), 구획마다 복셀맵에서 뽑는 자리 수
 INPUTS, ACTIONS = OBS + 5, 3
-WARMUP, UPDATES = 30, 4                  # 처음 이만큼의 비행은 critic만 배운다. 경험 하나마다 갱신 횟수
+WARMUP, UPDATES = 30, 2                  # 처음 이만큼의 비행은 critic만 배운다. 경험 하나마다 갱신 횟수 (첫 학습은 4번)
+FOLLOW = 2.5                             # a*를 직접 따라 하는 항의 크기. 논문에는 없다. --follow 0이면 논문의 TD3
 MOVE = 10                                # 이만큼 날 때마다 다른 구획으로 옮긴다
 MEMORY = 200_000
 SHAPES = dict(o=INPUTS, a=ACTIONS, r=0, o2=INPUTS, done=0, advice=ACTIONS)
@@ -126,9 +128,9 @@ class Pilot(Drone):
         raise SystemExit("드론을 출발 위치에 세우지 못했습니다. 플레이를 다시 누르고 실행하세요.")
 
 
-def grow(start):
+def grow(start, follow=0.0):
     """2D 정책에서 시작하는 Learner. 새 관측의 가중치와 상하 행동은 0에서 시작한다."""
-    me = Learner("td3")
+    me = Learner("td3", follow)
     old = torch.load(ROOT / "data" / "learning_slow" / f"{start}.pt", weights_only=True)
     me.actor = net(INPUTS, ACTIONS, torch.nn.Tanh())
     new = me.actor.state_dict()
@@ -200,9 +202,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--episodes", type=int, default=1000)
     ap.add_argument("--start", default="td3_potential_1")
-    ap.add_argument("--name", default="td3_potential")
+    ap.add_argument("--name", default="td3_follow")
+    ap.add_argument("--follow", type=float, default=FOLLOW, help="a*를 직접 따라 하는 항의 크기. 0이면 논문의 TD3")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--check", type=int, default=250, help="이만큼 날 때마다 1번 구획에서 채점")
+    ap.add_argument("--check", type=int, default=100, help="이만큼 날 때마다 1번 구획에서 채점. 가장 좋은 정책은 <이름>_best.pt로 남긴다")
     ap.add_argument("--test", action="store_true")
     ap.add_argument("--map", help="복셀맵 폴더. 없으면 8개 구획이 모두 있는 가장 최근 것")
     a = ap.parse_args()
@@ -211,7 +214,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     NETS.mkdir(parents=True, exist_ok=True)
     save, memo = NETS / f"{a.name}.pt", OUT / f"{a.name}.json"
-    me, log = grow(a.start), dict(start=a.start, seed=a.seed, episodes=[], tests=[])
+    me, log = grow(a.start, a.follow), dict(start=a.start, follow=a.follow, seed=a.seed, episodes=[], tests=[])
     memory, count = {k: torch.zeros((MEMORY, n) if n else MEMORY) for k, n in SHAPES.items()}, 0
     if save.exists():
         s = torch.load(save, weights_only=True)
@@ -313,6 +316,9 @@ def main():
             c.hoverAsync(vehicle_name=NAME)
             keep()
             log["tests"].append(check(OUT / f"{a.name}.png"))
+            rank = lambda t: (t["arrive"] - t["crash"], t["nearest"])
+            if rank(log["tests"][-1]) >= max(map(rank, log["tests"])):
+                torch.save(me.actor.state_dict(), NETS / f"{a.name}_best.pt")
             drone.ready = False
             keep()
         elif n % 50 == 0:

@@ -275,6 +275,26 @@ python -m src.inspection.voxel_stop
 
 2026-12-30에 1~2번 구획의 10곳을 돈 결과: 10곳 모두 도착, 충돌 0, 123초, 가장 가까웠던 거리 0.73 m. 폭 1.45 m인 통로는 정해진 규칙으로 지나고, 정책이 두 번 막힌 길도 규칙이 대신 난다(49 m 중 4 m). 위치는 시뮬레이터 참값이다.
 
+## 8. 드론 2대로 나누어 돌기
+
+1. 드론 2대 설정을 저장하고, 언리얼에서 플레이를 다시 누른다. Drone2는 Drone1의 오른쪽 2 m에서 출발한다. 1대로 돌아가려면 `--drones 2` 없이 실행한다.
+   ```
+   python -m src.simulator.settings --drones 2
+   ```
+2. 지점을 나눈다. 언리얼이 없어도 되지만 PyTorch가 필요해서 다른 가상환경으로 실행한다. 학습한 신경망(`data\allocation\gat.pt`)은 저장소에 없으므로, 없으면 `--train`으로 먼저 학습한다(40분).
+   ```
+   data\rl_env\Scripts\python.exe -m src.allocation.gat
+   data\rl_env\Scripts\python.exe -m src.allocation.gat --points model\points_all.csv
+   ```
+   드론별 순서와 그림은 `results\allocation\points\`와 `results\allocation\points_all\`에 생긴다.
+3. 함께 난다. 위는 1~2번 구획 10곳(약 100초), 아래는 전체 선박 32곳(약 6분)이다.
+   ```
+   python -m src.inspection.two_drones
+   python -m src.inspection.two_drones --drone1 results\allocation\points_all\drone1.csv --drone2 results\allocation\points_all\drone2.csv
+   ```
+
+지나온 길은 Drone1이 파란색, Drone2가 주황색이다. 결과는 `results\two_drones\<날짜_시각>\`의 `report.md`와 `path.png`다.
+
 ## 안 될 때
 
 | 증상 | 해결 |

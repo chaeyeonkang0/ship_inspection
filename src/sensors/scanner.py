@@ -1,4 +1,5 @@
 """라이다 스캔을 선박 좌표로 모아 저장한다. auto_scan.py와 keyboard_control.py가 함께 쓴다."""
+import os
 import sys
 import time
 import zipfile
@@ -8,7 +9,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 
-NAME = "Drone1"
+NAME = os.environ.get("DRONE", "Drone1")     # 이 프로그램이 조종하는 드론. 두 대 비행(two_drones.py)은 드론마다 프로그램을 따로 띄운다
 SHIP = "NTNU_BallastTank"
 SPEED, CLIMB = 1.0, 0.3          # 최고 속도: 수평, 상하 (m/s). Cooperative UAVs(arXiv 2502.20326)의 드론과 같다
 UNDER = 0.1                      # 드론 중심에서 아래 카메라까지 (m), depth.py와 같다
@@ -23,7 +24,7 @@ def check_map(c):
     if not c.simListSceneObjects(SHIP):
         sys.exit("NTNU_BallastTank 맵이 아닙니다. 언리얼에서 그 레벨을 열고 플레이하세요.")
     if NAME not in c.listVehicles():
-        sys.exit("Drone1이 없습니다. 중지 -> 플레이를 다시 누르세요.")
+        sys.exit(f"{NAME}이 없습니다. 중지 -> 플레이를 다시 누르세요. (두 번째 드론: python -m src.simulator.settings --drones 2)")
 
 
 def new_folder(root=SCANS):

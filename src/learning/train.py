@@ -48,8 +48,8 @@ def net(inputs, outputs, *last):
 
 
 class Learner:
-    def __init__(self, method):
-        self.method, self.count = method, 0
+    def __init__(self, method, follow=0.0):
+        self.method, self.count, self.follow = method, 0, follow     # follow: a*를 직접 따라 하는 항의 크기. 0이면 논문의 TD3
         self.actor = net(OBS, ACT, nn.Tanh())
         self.critics = nn.ModuleList([net(OBS + ACT, 1) for _ in range(1 if method == "ddpg" else 2)])
         self.actor_old, self.critics_old = copy.deepcopy(self.actor), copy.deepcopy(self.critics)
@@ -79,9 +79,13 @@ class Learner:
         self.opt_c.zero_grad(); loss.backward(); self.opt_c.step()
         if td3 and self.count % 2:
             return
-        q = self.critics[0](torch.cat([o, self.actor(o)], 1)).mean()
-        self.q = q.item()
-        self.opt_a.zero_grad(); (-q).backward(); self.opt_a.step()
+        pi = self.actor(o)
+        q = self.critics[0](torch.cat([o, pi], 1))
+        self.q = q.mean().item()
+        loss = -q.mean()
+        if self.follow:                          # TD3+BC(Fujimoto·Gu, 2021)처럼 Q의 크기로 나눠 두 항의 크기를 맞춘다
+            loss = loss / q.abs().mean().detach() + self.follow * ((pi - advice) ** 2).mean()
+        self.opt_a.zero_grad(); loss.backward(); self.opt_a.step()
         with torch.no_grad():
             for new, old in ((self.actor, self.actor_old), (self.critics, self.critics_old)):
                 for p, t in zip(new.parameters(), old.parameters()):

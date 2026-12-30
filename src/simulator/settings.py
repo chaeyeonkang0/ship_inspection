@@ -1,5 +1,15 @@
-import json, shutil
+"""AirSim 설정 파일을 쓴다. 쓴 뒤에 플레이를 다시 눌러야 적용된다.
+
+  python -m src.simulator.settings                드론 1대
+  python -m src.simulator.settings --drones 2     드론 2대. Drone2는 Drone1의 오른쪽 2 m에서 출발한다
+"""
+import argparse, json, shutil
 from pathlib import Path
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--drones", type=int, choices=(1, 2), default=1)
+ap.add_argument("--out", help="AirSim 폴더 대신 이 파일에만 쓴다 (시험용)")
+args = ap.parse_args()
 
 lidar = {"SensorType": 6, "Enabled": True, "NumberOfChannels": 16,
          "RotationsPerSecond": 10, "PointsPerSecond": 100000, "Range": 100,
@@ -23,8 +33,11 @@ cameras = {"Front": d455(X=0.3), "Down": d455((1280, 720), Z=0.1, Pitch=-90), "H
 windows = [{"WindowID": i, "CameraName": camera, "ImageType": kind, "VehicleName": "Drone1", "Visible": False}
            for i, (camera, kind) in enumerate((("Front", 3), ("Down", 0), ("Front", 0)))]
 settings = {"SettingsVersion": 1.2, "SimMode": "Multirotor", "SubWindows": windows,
-            "Vehicles": {"Drone1": {"VehicleType": "SimpleFlight", "AutoCreate": True, "Cameras": cameras,
-                                    "Sensors": {"Lidar1": lidar}}}}
+            "Vehicles": {f"Drone{k + 1}": {"VehicleType": "SimpleFlight", "AutoCreate": True, "X": 0, "Y": 2 * k, "Z": 0,
+                                           "Cameras": cameras, "Sensors": {"Lidar1": lidar}} for k in range(args.drones)}}
+if args.out:
+    Path(args.out).write_text(json.dumps(settings, indent=2))
+    raise SystemExit(f"저장: {args.out}")
 
 home = Path.home()
 folders = [home / "Documents", home / "OneDrive" / "Documents", home / "OneDrive" / "문서"]
