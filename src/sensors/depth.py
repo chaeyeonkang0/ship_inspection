@@ -63,6 +63,8 @@ ALPHA, BETA = 0.7, 0.25                  # 카메라와 다를 때 높이, 상�
 FASTEST = 0.6                            # 드론이 낼 수 있는 상하 속도의 한계 (m/s). 명령은 0.3까지만 준다
 STEADY = 0.1                             # 카메라로 잰 속도가 두 번 연달아 이 안으로 같으면 일정한 속도로 본다 (m/s)
 LEVELING = 0.5                           # 가속도(중력)로 기울기를 고치는 빠르기 (1/초)
+FOV, SEEN = 87.0, 20.0                    # 고도용 카메라의 가로 시야각 (도), 쓰는 깊이의 한계 (m)
+DEEPEST, THICK = 0.05, 0.1               # 바닥을 찾기 시작하는 곳: 깊은 쪽 5%, 바닥으로 묶는 두께 (±m)
 FLIP = np.array([1.0, -1.0, -1.0])       # 몸체 (앞, 오른쪽, 아래) -> (앞, 왼쪽, 위)
 
 def below(depth):
@@ -71,6 +73,24 @@ def below(depth):
     r = max(h // 24, 1)
     spots = [(h // 2, w // 2)] + [(int(h * a), int(w * b)) for a in (0.25, 0.75) for b in (0.25, 0.75)]
     return float(np.median([np.median(depth[y - r:y + r + 1, x - r:x + r + 1]) for y, x in spots]))
+
+
+def floor(depth, up):
+    """아래 카메라에서 바닥까지의 수직 거리 (m). 영상 전체에서 가장 깊은 쪽에 모인 면을 바닥으로 본다.
+    다섯 곳만 보면(below) 높은 곳에서 벽이나 배관에 걸리지만, 이렇게 하면 바로 밑에 물체가 있어도 옆으로 보이는 바닥을 잰다.
+    up: 몸체 좌표로 본 위쪽 (IMU로 구한 기울기). 바닥이 전혀 안 보이면 물체까지의 거리가 나오고, 그것은 Level이 거른다."""
+    h, w = depth.shape
+    v, u = np.mgrid[:h:2, :w:2]
+    z, focal = depth[::2, ::2], w / 2 / np.tan(np.radians(FOV) / 2)
+    ok = (z > 0.02) & (z < SEEN)
+    if ok.sum() < 100:
+        return below(depth)
+    # 아래를 보는 카메라: 영상의 위쪽이 몸체 앞, 오른쪽이 몸체 오른쪽, 깊이가 몸체 아래
+    deep = -np.stack([-(v - h / 2 + 0.5) / focal * z, (u - w / 2 + 0.5) / focal * z, z], -1)[ok] @ up
+    level = np.quantile(deep, 1 - DEEPEST)
+    for _ in range(6):
+        level = np.median(deep[np.abs(deep - level) < THICK])
+    return float(level)
 
 
 class Level:
@@ -84,7 +104,7 @@ class Level:
     def __init__(self):
         self.height, self.speed, self.shift = None, 0.0, 0.0
         self.R, self.time, self.seen, self.past = np.diag(FLIP), None, None, deque(maxlen=2000)
-        self.last, self.raw, self.doubt = None, None, None
+        self.last, self.raw, self.doubt, self.tilts = None, None, None, deque(maxlen=2000)
 
     def imu(self, stamp, force, turn):
         """stamp: ns, force: 가속도계 값 (m/s2), turn: 회전 속도 (rad/s). 몸체 좌표"""
@@ -101,13 +121,18 @@ class Level:
         up = self.R @ force
         tilt = np.cross(up / max(np.linalg.norm(up), 1e-6), (0.0, 0.0, 1.0))
         self.R = cv2.Rodrigues(tilt * LEVELING * dt)[0] @ self.R
+        self.tilts.append((stamp, self.R[2]))
         a = up[2] - 9.81
         self.height += self.speed * dt + a * dt ** 2 / 2
         self.speed = float(np.clip(self.speed + a * dt, -FASTEST, FASTEST))
         self.past.append((stamp, self.height))
 
+    def up(self, stamp):
+        """stamp(ns)에 몸체에서 본 위쪽"""
+        return min(self.tilts, key=lambda x: abs(x[0] - stamp))[1] if self.tilts else self.R[2]
+
     def camera(self, stamp, distance):
-        """stamp: 찍은 시각 ns, distance: 아래 카메라에서 밑의 표면까지 (m)"""
+        """stamp: 찍은 시각 ns, distance: 아래 카메라에서 바닥까지 (m), floor()의 값"""
         raw = distance + UNDER
         if self.height is None:
             self.height, self.seen, self.raw = raw, stamp, raw
@@ -164,7 +189,7 @@ def read_imu(pipe, port):
 class DepthAltimeter(threading.Thread):
     """고도용 카메라(Height)의 깊이로 고도를 계속 잰다. 비행과 라이다를 막지 않게 따로 돈다. 바닥 근처에서 시작해야 한다.
 
-    distance  카메라에서 바로 밑 표면까지 (m). 물체 위면 물체까지      height  바닥에서 드론 중심까지 (m)
+    distance  카메라에서 바닥까지 (m), 이번 영상만으로 잰 값      under  밑에 있는 표면까지 (m). 물체 위면 물체까지      height  바닥에서 드론 중심까지 (m)
     IMU는 별도 프로세스가 읽어 보낸다. record=True면 앞, 아래 카메라의 깊이도 RECORD초마다 모아 둔다."""
     REST, RECORD, STEP = 0.15, 1.5, 4                    # 쉬는 시간, 기록 간격 (초), 기록할 때 남기는 픽셀 간격
 
@@ -208,11 +233,13 @@ class DepthAltimeter(threading.Thread):
     def measure(self):
         both = self.record and time.time() - self.saved > self.RECORD
         depth = self.camera.read(*(("Front", "Down", "Height") if both else ("Height",)))
-        self.distance = below(depth[-1])
+        with self.lock:
+            up = self.level.up(self.camera.stamps[-1])
+        self.distance, self.under = floor(depth[-1], up), below(depth[-1])
         with self.lock:
             self.level.camera(self.camera.stamps[-1], self.distance)
             if self.record:
-                self.log.append((self.camera.stamps[-1], self.distance))
+                self.log.append((self.camera.stamps[-1], self.distance, self.under))
         self.count, self.seen = self.count + 1, time.time()
         if both:
             half, self.saved = self.STEP // 2, time.time()
@@ -240,7 +267,7 @@ class DepthAltimeter(threading.Thread):
             log, moves, self.log, self.moves = self.log, self.moves, [], []
         if images:
             np.savez_compressed(path, front=np.array([i[0] for i in images]), down=np.array([i[1] for i in images]), stamps=np.array(times),
-                                level_stamps=np.array([x[0] for x in log]), level=np.array([x[1] for x in log]),
+                                level_stamps=np.array([x[0] for x in log]), level=np.array([x[1] for x in log]), spots=np.array([x[2] for x in log]),
                                 imu_stamps=np.array([x[0] for x in moves]), imu=np.array([x[1:] for x in moves]))
         return len(images)
 

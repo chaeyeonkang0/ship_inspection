@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 import numpy as np
 from src.mapping.fuse_depth import BASE, DISPARITY, FOCAL, LIDAR, between
-from src.sensors.depth import UNDER, Level, below
+from src.sensors.depth import UNDER, Level
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -20,17 +20,17 @@ def main():
     source, rows, level = folders[-1].resolve(), [], Level()
     with np.load(source / "frames.npz") as d:
         poses, stamps = d["poses"], d["stamps"]
-    parts = {k: [] for k in ("level_stamps", "level", "imu_stamps", "imu")}
+    parts = {k: [] for k in ("level_stamps", "level", "spots", "imu_stamps", "imu")}
     for file in sorted(source.glob("depth_*.npz")):
         with np.load(file) as d:
             if "imu" not in d.files:
                 sys.exit("IMU가 없는 예전 기록입니다. auto_scan 1 --dense --depth로 다시 기록하세요.")
             for k in parts:
-                parts[k].append(d[k])
+                parts[k].append(d[k if k in d.files else "level"])         # 예전 기록의 level은 다섯 곳으로 잰 값이다
     parts = {k: np.concatenate(v) for k, v in parts.items()}
     rng, k = np.random.default_rng(0), 0                 # D455의 잡음: 다섯 곳의 가운뎃값이라 한 픽셀보다 작다
     noise = lambda z: z + rng.normal() * z ** 2 * DISPARITY / (FOCAL * BASE) / 3
-    for t, distance in zip(parts["level_stamps"], parts["level"]):
+    for t, distance, spots in zip(parts["level_stamps"], parts["level"], parts["spots"]):
         while k < len(parts["imu_stamps"]) and parts["imu_stamps"][k] <= t:
             level.imu(parts["imu_stamps"][k], parts["imu"][k, :3], parts["imu"][k, 3:])
             k += 1
@@ -38,10 +38,10 @@ def main():
         level.camera(t, distance)
         T = between(poses, stamps, t)
         if T is not None:
-            rows.append((t, (T @ np.r_[-LIDAR, 1])[2], distance + UNDER, level.height))
+            rows.append((t, (T @ np.r_[-LIDAR, 1])[2], noise(spots) + UNDER, distance + UNDER, level.height))
     r = np.array(rows)
     lines = [f"고도용 카메라 영상 {len(r)}장", "", "| 방법 | 보통 오차 (가운뎃값) | RMSE | 최대 | 0.3 m 넘게 틀린 횟수 |", "|---|---|---|---|---|"]
-    for title, m in zip(("아래 D455 그대로", "**아래 D455 + IMU로 튀는 값 잡기**"), r[:, 2:].T):
+    for title, m in zip(("다섯 곳의 가운뎃값 (논문)", "가장 깊은 면", "**가장 깊은 면 + IMU**"), r[:, 2:].T):
         e = np.abs(m - r[:, 1])
         lines.append(f"| {title} | {np.median(e) * 100:.1f} cm | {np.sqrt((e ** 2).mean()) * 100:.1f} cm | {e.max() * 100:.0f} cm | {(e > 0.3).sum()} |")
     out = ROOT / "results" / "fusion" / source.name
@@ -53,7 +53,7 @@ def main():
     fig, ax = plt.subplots(figsize=(9, 4), constrained_layout=True)
     x = (r[:, 0] - r[0, 0]) / 1e9
     ax.plot(x, r[:, 1], "k-", label="true")
-    for m, style, name in zip(r[:, 2:].T, ("b.", "r-"), ("down D455", "corrected")):
+    for m, style, name in zip(r[:, 2:].T, ("c.", "b.", "r-"), ("five spots", "deepest plane", "deepest plane + IMU")):
         ax.plot(x, m, style, label=name, lw=1)
     ax.set(xlabel="time (s)", ylabel="height (m)")
     ax.legend()

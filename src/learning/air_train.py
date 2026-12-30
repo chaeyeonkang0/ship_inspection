@@ -67,7 +67,7 @@ class Pilot(Drone):
         if self.points is not self.old:          # 새 스캔. 라이다는 위아래 15도만 보므로 지나온 스캔으로 위아래를 안다
             self.old = self.points
             self.recent.append(self.points[np.linalg.norm(self.points - self.p, axis=1) < 4])
-        self.below.append(self.altimeter.check().distance + UNDER)
+        self.below.append(self.altimeter.check().under + UNDER)
         p = np.concatenate(self.recent) - self.p if self.recent else np.zeros((0, 3))
         z = p[np.hypot(p[:, 0], p[:, 1]) < 0.7, 2]
         self.up = min(z[z > 0.25].min(initial=SIGHT), SIGHT)
