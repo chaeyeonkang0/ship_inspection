@@ -162,7 +162,8 @@ GAT는 드론과 목표를 점으로, 그 사이 거리를 선으로 그린 그�
 | 고도 | 아래 깊이 카메라 + IMU. 4번 구획에서 RMSE 2.9 cm, 최대 12 cm | |
 | 위치 | LiODOM: 4번 구획까지 90 m에서 RMSE 16 cm, 최대 22 cm (저장된 기록) | 비행 중에 LiODOM 쓰기, 쌓이는 수평 오차 줄이기 |
 | 회피 | 속도를 넣은 포텐셜 `potential`. AirSim에서 충돌 0 (학습 없음) | 포텐셜에 미래 속도 넣기 |
-| 학습 | 2D 학습 완료. AirSim 비행으로 확인 | **AirSim 안에서 학습 (한 번도 확인하지 못함)** |
+| 학습 | 2D 학습 완료. AirSim 비행으로 확인 | **AirSim 안에서 학습 (20번으로 동작만 확인, 본 학습 중)** |
+| 지점 방문 | 설계도로 길을 찾아 미리 정한 10곳을 스스로 방문. 충돌 없음 (1회) | 지점에 정확히 서기 (지금 7~19 cm), SLAM 위치로 날기 |
 | 점검 | 복셀 표면 1 m 앞에서 정지, 10곳 중 9곳 | 시간 초과 나는 2번 자리, 결함 찾기 |
 | 여러 대 | 작업 나누기의 비교 기준 | 드론 2대 비행, GAT |
 
@@ -185,7 +186,8 @@ GAT는 드론과 목표를 점으로, 그 사이 거리를 선으로 그린 그�
 | 비행 학습: 속도를 포텐셜 안에 넣은 `potential` | TD3 6개 완료 (2D) | 1 m/s 도착 95.1%, 충돌 1.1%. [아래](#potential로-학습한-td3) |
 | 학습한 정책과 참조 행동으로 AirSim 비행 | 20가지 완료 | 학습 없는 `potential`은 40번 중 37번 도착, 충돌 0. 속도항을 빼면 충돌 15. `potential`로 학습한 TD3는 복잡한 탱크에서 안전장치와 함께 20곳 중 19곳 도착, 충돌 0. 아래 표 |
 | 복셀 표면 1 m 앞에서 멈추기 | 1번 구획에서 1회 | 10곳 중 9곳 정지, 충돌 0, 시간 초과 1. 멈춘 거리는 복셀 표면까지 평균 0.96 m, 실제 표면까지 1.00 m. 안전장치를 켰고 위치는 참값 ([그림](results/voxel_stop/td3_potential_1_comp1.png)) |
-| AirSim 안에서 TD3 학습 | 코드 작성, 성적 확인 전 | 출발점과 목표점을 복셀맵에서 뽑는다. [따라 하기 5단계](docs/tutorial.md#5-복셀맵에서-뽑은-자리로-학습하기) |
+| 미리 정한 지점 방문 | 1~2번 구획 완료 | 복잡한 탱크에서 10곳 모두 도착, 충돌 0, 123초. 정책으로 45 m, 규칙으로 4 m. 위치는 참값 ([그림](results/visit_points/20261230_122625/path.png)) |
+| AirSim 안에서 TD3 학습 | 20번으로 동작 확인, 성적 확인 전 | 출발점과 목표점을 복셀맵에서 뽑는다. [따라 하기 5단계](docs/tutorial.md#5-복셀맵에서-뽑은-자리로-학습하기) |
 | 복잡한 탱크 (물체 242개)와 SLAM 위치로 만든 복셀맵 | 완료 | 위치 오차 RMSE 2.9 cm, 물체 242개가 모두 나타남. [아래](#복잡한-탱크의-복셀맵) |
 | 드론을 Cooperative UAVs 사양으로 바꾸기 | 완료 | 4 kg, 1.0 m, 깊이 카메라 3대, 최고 1.0 m/s. [아래](#드론과-센서) |
 | GAT, 드론 여러 대 비행 | 시작 전 | |
@@ -624,6 +626,7 @@ cd c:\dev\ship_inspection
 | 회피 실험: 지도에 없는 기둥 | `python -m src.control.apf_test --obstacle` |
 | 회피 실험: 격벽 | `python -m src.control.apf_test --map data/scans/<배관 없이 스캔한 폴더>` |
 | 키보드 조종 (`--scan`은 스캔 저장) | `python -m src.control.keyboard_control --scan` |
+| 미리 정한 지점 방문 (`model/points.csv`) | `python -m src.inspection.visit_points` |
 | 복셀 표면 1 m 앞에서 멈추기 | `python -m src.inspection.voxel_stop` |
 | 복셀맵용 자동 스캔 (`1`을 붙이면 1번 구획만) | `python -m src.sensors.auto_scan` |
 | SLAM용 촘촘한 기록 | `python -m src.sensors.auto_scan --dense` |
@@ -676,7 +679,7 @@ src/
   planning/     CAD 지도와 경로 탐색(cad), 벽 점검 경로와 점검률(sweep)
   learning/     2D 학습 환경(tank_env), TD3·DDPG·모방 학습(train), AirSim 비행(fly), AirSim 안에서 학습(air_train)
   control/      참조 행동(reference_action), 회피 식(apf), 여러 면 회피(avoid), 회피 실험(apf_test), 키보드(keyboard_control)
-  inspection/   자율 점검(auto_inspect), 복셀 표면 1 m 앞에서 멈추기(voxel_stop)
+  inspection/   자율 점검(auto_inspect), 정한 지점 방문(visit_points), 복셀 표면 1 m 앞에서 멈추기(voxel_stop)
 model/          선박 모델 원본, 언리얼 레벨을 만드는 스크립트
 data/           스캔과 복셀맵 (용량이 커서 GitHub에는 없음)
 results/        실험 결과 (아래 표)
@@ -691,7 +694,7 @@ examples/       처음에 쓴 연습 코드
 | `liodom/`, `localization/` | 위치 오차: LiODOM, CAD에 맞추는 방식 |
 | `voxel_map/` | 복셀맵과 메시 |
 | `learning/`, `learning_progress/`, `learning_slow/` | 2D 학습: 논문의 보상, 목표에 가까워지면 점수를 주는 보상, `potential` |
-| `policy_flight/`, `voxel_stop/` | 학습한 정책의 AirSim 비행, 표면 1 m 앞 정지 |
+| `policy_flight/`, `voxel_stop/`, `visit_points/` | 학습한 정책의 AirSim 비행, 표면 1 m 앞 정지, 정한 지점 방문 |
 | `apf_test/`, `obstacle_test/`, `inspection/`, `allocation/` | 회피 실험, 자율 점검, 작업 나누기 |
 
 **자율 점검** (`auto_inspect`)

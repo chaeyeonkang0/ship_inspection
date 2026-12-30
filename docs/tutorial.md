@@ -259,6 +259,22 @@ python -m src.inspection.voxel_stop
 
 이동할 때는 안전장치가 켜져 있다. 끄려면 `--no-safe`를 붙인다.
 
+## 7. 미리 정한 지점을 스스로 돌기
+
+설계도(CAD)로 길을 찾고, 학습한 정책으로 지점들을 차례로 들른다. 설계도에 없는 물체는 라이다로 찾아 돌아간다.
+
+1. `model\points.csv`에 지점을 적는다. 이름, x, y, z이고 x는 앞, y는 왼쪽, z는 바닥에서의 높이(m)다. 1번 구획 가운데가 x = 0.1이고 구획 간격은 10.1이다.
+2. 길을 확인한다. 언리얼이 없어도 된다. 그림은 `results\visit_points\plan\path.png`에 생긴다.
+   ```
+   python -m src.inspection.visit_points --plan
+   ```
+3. `NTNU_BallastTank_Complex`에서 플레이를 누르고 난다. `--near`를 붙이면 가까운 지점부터 간다.
+   ```
+   python -m src.inspection.visit_points
+   ```
+
+2026-12-30에 1~2번 구획의 10곳을 돈 결과: 10곳 모두 도착, 충돌 0, 123초, 가장 가까웠던 거리 0.73 m. 폭 1.45 m인 통로는 정해진 규칙으로 지나고, 정책이 두 번 막힌 길도 규칙이 대신 난다(49 m 중 4 m). 위치는 시뮬레이터 참값이다.
+
 ## 안 될 때
 
 | 증상 | 해결 |
