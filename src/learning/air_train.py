@@ -1,11 +1,12 @@
 """AirSim 안에서 TD3를 학습한다. NTNU_BallastTank_Complex 맵에서 플레이를 누른 뒤 PyTorch 환경에서 실행.
 
   python -m src.learning.air_train --episodes 1000           이어서 학습한다. 멈췄다가 다시 실행해도 된다
+  python -m src.learning.air_train --fly potential --count 10    학습 없이 a*만으로 난다 (potential | potential_static | distance)
   python -m src.learning.air_train --test                    지금까지 학습한 정책을 1번 구획에서 채점만 한다
 
 출발점과 목표점은 SLAM으로 만든 복셀맵에서 뽑는다. 모두 복셀 표면에서 1 m 떨어진 자리다. 비행 중에는 지도가 아니라 라이다로 피한다.
 2D에서 학습한 정책(--start, 기본 td3_potential_1)에서 시작해 상하 움직임을 더한다.
-정책은 critic의 점수를 따라가면서, a*를 직접 따라 하는 항(--follow)도 함께 배운다. 이 항이 없는 첫 학습은 350번까지 충돌이 늘었다.
+a*는 논문처럼 보상에만 쓴다. a*를 직접 따라 하는 항(--follow)은 논문에 없어서 기본으로 끈다.
   행동 3개: 전진, 회전, 상하        관측: 2D의 45개 + 목표까지 높이 차, 상하 속도, 위와 아래의 빈 거리, 직전 상하 행동
   보상: 기준 논문과 같은 1 - sum((a - a*)^2) (-1.5~1), 도착 +2, 충돌 -2.  a*는 속도를 넣은 포텐셜(potential)
 학습은 2~8번 구획, 채점은 학습에 쓰지 않은 1번 구획의 같은 목표 20곳에서 한다. 안전장치는 쓰지 않는다.
@@ -22,7 +23,7 @@ import airsim
 import numpy as np
 import torch
 from src.control.avoid import nearest_faces
-from src.control.reference_action import potential_reference, vertical_reference
+from src.control.reference_action import REFERENCES, vertical_reference
 from src.inspection.voxel_stop import stops
 from src.learning.fly import REACH, ROOT, Drone, ease
 from src.learning.tank_env import DT, OBS, SIGHT, TURN_MAX, wrap
@@ -35,7 +36,7 @@ TOP, LIMIT = 1.0, 25.0                   # 최고 속도 (m/s), 목표 하나의
 RISE, SPOTS = 2.0, 80                    # 한 번에 바뀌는 높이의 최댓값 (m), 구획마다 복셀맵에서 뽑는 자리 수
 INPUTS, ACTIONS = OBS + 5, 3
 WARMUP, UPDATES = 30, 2                  # 처음 이만큼의 비행은 critic만 배운다. 경험 하나마다 갱신 횟수 (첫 학습은 4번)
-FOLLOW = 2.5                             # a*를 직접 따라 하는 항의 크기. 논문에는 없다. --follow 0이면 논문의 TD3
+FOLLOW = 0.0                             # a*를 직접 따라 하는 항의 크기. 0이면 논문의 TD3
 MOVE = 10                                # 이만큼 날 때마다 다른 구획으로 옮긴다
 MEMORY = 200_000
 SHAPES = dict(o=INPUTS, a=ACTIONS, r=0, o2=INPUTS, done=0, advice=ACTIONS)
@@ -57,6 +58,8 @@ class Places:
 
 
 class Pilot(Drone):
+    reference = "potential"                  # a*의 종류
+
     def __init__(self, c):
         super().__init__(c)
         self.altimeter = DepthAltimeter()
@@ -95,10 +98,12 @@ class Pilot(Drone):
         faces = nearest_faces(self.near)
         d = np.array([[f[0] for f in faces] or [9.0]])
         side = np.array([[wrap(np.arctan2(f[1][1], f[1][0]) - self.yaw) for f in faces] or [0.0]])
-        a = ease(potential_reference(np.array([angle]), d, side, self.body_speed()[None], np.array([TOP]))[0], dist, TOP)
+        a = ease(REFERENCES[self.reference](np.array([angle]), d, side, self.body_speed()[None], np.array([TOP]))[0], dist, TOP)
         if dist < 0.8 * REACH and d.min() > 1:   # 목표의 바로 위나 아래: 제자리에서 높이만 맞춘다
             a = np.zeros(2)
-        return np.r_[a, vertical_reference(dz, self.up, self.down, self.climb)]
+        if self.reference == "distance":         # 논문 식 9: 상하는 장애물을 보지 않는다
+            return np.r_[a, np.clip(2 * dz, -1, 1)]
+        return np.r_[a, vertical_reference(dz, self.up, self.down, self.climb, moving=self.reference != "potential_static")]
 
     def fly(self, a):
         v = np.r_[a[0] * TOP * np.cos(self.yaw), a[0] * TOP * np.sin(self.yaw), a[2] * CLIMB]
@@ -195,18 +200,21 @@ def test(drone, act, surface, count=20, seed=0, draw=None):
         fig.savefig(draw, dpi=110)
         plt.close(fig)
     return dict(goals=count, arrive=ends.count("도착"), crash=ends.count("충돌"), late=ends.count("시간 초과"),
-                time=float(np.mean(took)) if took else None, nearest=min(o[2] for o in out))
+                time=float(np.mean(took)) if took else None, nearest=min(o[2] for o in out),
+                flights=[dict(goal=np.round(o[4], 2).tolist(), end=o[0], time=round(o[1], 1), nearest=round(o[2], 2), last=np.round(o[3][-1, 1:4], 2).tolist()) for o in out])
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--episodes", type=int, default=1000)
     ap.add_argument("--start", default="td3_potential_1")
-    ap.add_argument("--name", default="td3_follow")
+    ap.add_argument("--name", default="td3")
     ap.add_argument("--follow", type=float, default=FOLLOW, help="a*를 직접 따라 하는 항의 크기. 0이면 논문의 TD3")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--check", type=int, default=100, help="이만큼 날 때마다 1번 구획에서 채점. 가장 좋은 정책은 <이름>_best.pt로 남긴다")
     ap.add_argument("--test", action="store_true")
+    ap.add_argument("--fly", choices=("potential", "potential_static", "distance"), help="학습 없이 이 a*만으로 1번 구획의 목표들을 난다")
+    ap.add_argument("--count", type=int, default=20, help="--fly에서 날 목표 수")
     ap.add_argument("--map", help="복셀맵 폴더. 없으면 8개 구획이 모두 있는 가장 최근 것")
     a = ap.parse_args()
     torch.set_num_threads(2)
@@ -236,7 +244,7 @@ def main():
     path = Path(a.map or log.get("map") or covering_map(range(1, 9)).parent)
     log["map"] = str(path)
     surface = VoxelSurface(path / "tsdf_map.npz")
-    places = Places(surface, [1] if a.test else range(2, 9), a.seed + 10 + len(log["episodes"]))
+    places = Places(surface, [1] if a.test or a.fly else range(2, 9), a.seed + 10 + len(log["episodes"]))
     print(f"복셀맵 {path.name}: 표면에서 1 m인 자리 {sum(map(len, places.spots.values()))}곳", flush=True)
     c = airsim.MultirotorClient(timeout_value=60)
     c.confirmConnection()
@@ -247,6 +255,14 @@ def main():
         c.takeoffAsync(vehicle_name=NAME).join()
     drone, rng = Pilot(c), np.random.default_rng(a.seed + len(log["episodes"]))
     stay_awake()
+    if a.fly:
+        drone.reference = a.fly
+        r = test(drone, lambda o, best: best, surface, a.count, draw=OUT / f"reference_{a.fly}.png")
+        (OUT / f"reference_{a.fly}.json").write_text(json.dumps(r, indent=1, ensure_ascii=False), encoding="utf-8")
+        c.hoverAsync(vehicle_name=NAME)
+        for k, f in enumerate(r["flights"]):
+            print(f"{k + 1:2d}. {f['end']}  {f['time']:4.1f}초  가장 가까웠던 거리 {f['nearest']:.2f} m  목표 {f['goal']}  끝난 곳 {f['last']}")
+        return print(f"a* {a.fly}: 도착 {r['arrive']}/{r['goals']}  충돌 {r['crash']}  시간 초과 {r['late']}  최소 거리 {r['nearest']:.2f} m")
 
     def check(draw=None):
         r = test(drone, lambda o, best: me.act(o), surface, draw=draw)

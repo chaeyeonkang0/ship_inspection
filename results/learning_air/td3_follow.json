@@ -1,0 +1,719 @@
+{
+ "start": "td3_potential_1",
+ "follow": 2.5,
+ "seed": 0,
+ "episodes": [
+  {
+   "comp": 7,
+   "end": "\uc2dc\uac04 \ucd08\uacfc",
+   "time": 25.2,
+   "nearest": 0.84,
+   "reward": -0.057
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 8.3,
+   "nearest": 0.93,
+   "reward": 0.935
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 11.6,
+   "nearest": 0.98,
+   "reward": 0.872
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 7.2,
+   "nearest": 1.04,
+   "reward": 0.869
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 11.9,
+   "nearest": 0.61,
+   "reward": 0.674
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 17.6,
+   "nearest": 0.96,
+   "reward": 0.822
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 8.4,
+   "nearest": 0.71,
+   "reward": 0.8
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 14.5,
+   "nearest": 0.7,
+   "reward": 0.62
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 7.3,
+   "nearest": 0.93,
+   "reward": 0.978
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 18.5,
+   "nearest": 0.68,
+   "reward": 0.579
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 11.3,
+   "nearest": 0.97,
+   "reward": 0.944
+  },
+  {
+   "comp": 6,
+   "end": "\ucda9\ub3cc",
+   "time": 20.6,
+   "nearest": 0.64,
+   "reward": -0.064
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 6.3,
+   "nearest": 1.01,
+   "reward": 0.956
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 10.6,
+   "nearest": 1.02,
+   "reward": 0.921
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 12.9,
+   "nearest": 1.04,
+   "reward": 0.921
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 9.5,
+   "nearest": 1.01,
+   "reward": 0.93
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 11.3,
+   "nearest": 0.89,
+   "reward": 0.695
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 12.9,
+   "nearest": 1.04,
+   "reward": 0.59
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 14.0,
+   "nearest": 0.63,
+   "reward": 0.697
+  },
+  {
+   "comp": 6,
+   "end": "\ub3c4\ucc29",
+   "time": 9.9,
+   "nearest": 1.41,
+   "reward": 0.945
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 7.8,
+   "nearest": 1.09,
+   "reward": 0.944
+  },
+  {
+   "comp": 3,
+   "end": "\uc2dc\uac04 \ucd08\uacfc",
+   "time": 25.1,
+   "nearest": 0.67,
+   "reward": 0.345
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 14.1,
+   "nearest": 0.91,
+   "reward": 0.806
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 15.8,
+   "nearest": 0.75,
+   "reward": 0.878
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 5.9,
+   "nearest": 1.17,
+   "reward": 0.891
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 7.2,
+   "nearest": 0.77,
+   "reward": 0.87
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 10.7,
+   "nearest": 0.8,
+   "reward": 0.906
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 13.8,
+   "nearest": 0.7,
+   "reward": 0.794
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 12.9,
+   "nearest": 0.94,
+   "reward": 0.839
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 9.6,
+   "nearest": 0.85,
+   "reward": 0.832
+  },
+  {
+   "comp": 4,
+   "end": "\ub3c4\ucc29",
+   "time": 7.3,
+   "nearest": 0.53,
+   "reward": 0.298
+  },
+  {
+   "comp": 4,
+   "end": "\ub3c4\ucc29",
+   "time": 14.0,
+   "nearest": 0.64,
+   "reward": 0.419
+  },
+  {
+   "comp": 4,
+   "end": "\ucda9\ub3cc",
+   "time": 14.5,
+   "nearest": 0.61,
+   "reward": -0.038
+  },
+  {
+   "comp": 4,
+   "end": "\ub3c4\ucc29",
+   "time": 10.0,
+   "nearest": 1.09,
+   "reward": 0.809
+  },
+  {
+   "comp": 4,
+   "end": "\ub3c4\ucc29",
+   "time": 11.4,
+   "nearest": 0.95,
+   "reward": 0.569
+  },
+  {
+   "comp": 4,
+   "end": "\ub3c4\ucc29",
+   "time": 11.9,
+   "nearest": 0.87,
+   "reward": 0.816
+  },
+  {
+   "comp": 4,
+   "end": "\ub3c4\ucc29",
+   "time": 11.6,
+   "nearest": 0.81,
+   "reward": 0.83
+  },
+  {
+   "comp": 4,
+   "end": "\ucda9\ub3cc",
+   "time": 4.4,
+   "nearest": 0.62,
+   "reward": 0.176
+  },
+  {
+   "comp": 4,
+   "end": "\ub3c4\ucc29",
+   "time": 10.6,
+   "nearest": 0.93,
+   "reward": 0.846
+  },
+  {
+   "comp": 4,
+   "end": "\ub3c4\ucc29",
+   "time": 9.4,
+   "nearest": 1.03,
+   "reward": 0.766
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 11.3,
+   "nearest": 0.8,
+   "reward": 0.657
+  },
+  {
+   "comp": 3,
+   "end": "\uc2dc\uac04 \ucd08\uacfc",
+   "time": 25.0,
+   "nearest": 0.65,
+   "reward": 0.316
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 5.6,
+   "nearest": 0.69,
+   "reward": 0.785
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 13.7,
+   "nearest": 0.84,
+   "reward": 0.613
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 9.2,
+   "nearest": 0.71,
+   "reward": 0.712
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 7.8,
+   "nearest": 0.76,
+   "reward": 0.571
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 10.3,
+   "nearest": 0.83,
+   "reward": 0.663
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 19.8,
+   "nearest": 0.7,
+   "reward": 0.594
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 9.4,
+   "nearest": 1.18,
+   "reward": 0.813
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 10.3,
+   "nearest": 0.78,
+   "reward": 0.462
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 13.8,
+   "nearest": 0.78,
+   "reward": 0.802
+  },
+  {
+   "comp": 7,
+   "end": "\ucda9\ub3cc",
+   "time": 9.6,
+   "nearest": 0.74,
+   "reward": 0.418
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 17.4,
+   "nearest": 1.03,
+   "reward": 0.858
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 8.2,
+   "nearest": 1.14,
+   "reward": 0.931
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 12.2,
+   "nearest": 1.07,
+   "reward": 0.827
+  },
+  {
+   "comp": 7,
+   "end": "\ucda9\ub3cc",
+   "time": 0.0,
+   "nearest": 0.61,
+   "reward": 0
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 10.5,
+   "nearest": 1.28,
+   "reward": 0.924
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 12.4,
+   "nearest": 1.01,
+   "reward": 0.912
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 8.6,
+   "nearest": 0.81,
+   "reward": 0.443
+  },
+  {
+   "comp": 7,
+   "end": "\ub3c4\ucc29",
+   "time": 15.1,
+   "nearest": 0.83,
+   "reward": 0.764
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 11.0,
+   "nearest": 1.01,
+   "reward": 0.927
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 12.1,
+   "nearest": 0.89,
+   "reward": 0.911
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 7.1,
+   "nearest": 0.61,
+   "reward": 0.611
+  },
+  {
+   "comp": 3,
+   "end": "\ucda9\ub3cc",
+   "time": 7.2,
+   "nearest": 0.63,
+   "reward": 0.218
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 9.8,
+   "nearest": 0.98,
+   "reward": 0.866
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 11.7,
+   "nearest": 0.99,
+   "reward": 0.891
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 11.2,
+   "nearest": 0.87,
+   "reward": 0.92
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 6.0,
+   "nearest": 0.95,
+   "reward": 0.948
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 14.8,
+   "nearest": 0.8,
+   "reward": 0.919
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 9.6,
+   "nearest": 0.73,
+   "reward": 0.936
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 14.4,
+   "nearest": 0.94,
+   "reward": 0.875
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 12.4,
+   "nearest": 0.88,
+   "reward": 0.797
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 11.9,
+   "nearest": 0.65,
+   "reward": 0.621
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 12.6,
+   "nearest": 0.91,
+   "reward": 0.897
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 13.3,
+   "nearest": 0.88,
+   "reward": 0.848
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 12.1,
+   "nearest": 0.7,
+   "reward": 0.744
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 12.8,
+   "nearest": 1.13,
+   "reward": 0.916
+  },
+  {
+   "comp": 5,
+   "end": "\ucda9\ub3cc",
+   "time": 2.3,
+   "nearest": 0.56,
+   "reward": -0.185
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 14.8,
+   "nearest": 0.91,
+   "reward": 0.914
+  },
+  {
+   "comp": 5,
+   "end": "\ub3c4\ucc29",
+   "time": 8.2,
+   "nearest": 0.86,
+   "reward": 0.924
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 8.2,
+   "nearest": 0.89,
+   "reward": 0.825
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 11.7,
+   "nearest": 0.87,
+   "reward": 0.786
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 8.6,
+   "nearest": 0.95,
+   "reward": 0.675
+  },
+  {
+   "comp": 3,
+   "end": "\ucda9\ub3cc",
+   "time": 2.1,
+   "nearest": 0.67,
+   "reward": 0.006
+  },
+  {
+   "comp": 3,
+   "end": "\ucda9\ub3cc",
+   "time": 4.9,
+   "nearest": 0.64,
+   "reward": 0.273
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 7.9,
+   "nearest": 1.02,
+   "reward": 0.906
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 10.3,
+   "nearest": 0.75,
+   "reward": 0.963
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 11.8,
+   "nearest": 0.79,
+   "reward": 0.907
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 10.2,
+   "nearest": 1.11,
+   "reward": 0.881
+  },
+  {
+   "comp": 3,
+   "end": "\ub3c4\ucc29",
+   "time": 10.4,
+   "nearest": 0.72,
+   "reward": 0.807
+  },
+  {
+   "comp": 2,
+   "end": "\ub3c4\ucc29",
+   "time": 10.5,
+   "nearest": 0.87,
+   "reward": 0.472
+  },
+  {
+   "comp": 2,
+   "end": "\ucda9\ub3cc",
+   "time": 12.9,
+   "nearest": 0.54,
+   "reward": 0.538
+  },
+  {
+   "comp": 2,
+   "end": "\ub3c4\ucc29",
+   "time": 15.4,
+   "nearest": 0.73,
+   "reward": 0.807
+  },
+  {
+   "comp": 2,
+   "end": "\ub3c4\ucc29",
+   "time": 9.2,
+   "nearest": 1.15,
+   "reward": 0.871
+  },
+  {
+   "comp": 2,
+   "end": "\ub3c4\ucc29",
+   "time": 9.4,
+   "nearest": 1.33,
+   "reward": 0.934
+  },
+  {
+   "comp": 2,
+   "end": "\ucda9\ub3cc",
+   "time": 2.0,
+   "nearest": 0.64,
+   "reward": -1.064
+  },
+  {
+   "comp": 2,
+   "end": "\ub3c4\ucc29",
+   "time": 13.4,
+   "nearest": 1.06,
+   "reward": 0.886
+  },
+  {
+   "comp": 2,
+   "end": "\ub3c4\ucc29",
+   "time": 4.3,
+   "nearest": 1.48,
+   "reward": 0.683
+  },
+  {
+   "comp": 2,
+   "end": "\ucda9\ub3cc",
+   "time": 5.5,
+   "nearest": 0.53,
+   "reward": -0.893
+  },
+  {
+   "comp": 2,
+   "end": "\ub3c4\ucc29",
+   "time": 9.2,
+   "nearest": 1.06,
+   "reward": 0.979
+  }
+ ],
+ "tests": [
+  {
+   "goals": 20,
+   "arrive": 16,
+   "crash": 4,
+   "late": 0,
+   "time": 11.752356991171837,
+   "nearest": 0.5214483156399023,
+   "episode": 100
+  }
+ ],
+ "map": "C:\\dev\\ship_inspection\\data\\scans\\20261229_120306"
+}

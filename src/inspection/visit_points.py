@@ -291,6 +291,17 @@ class Visitor(Pilot):
             return "지점이 물체에 막힘" if self.tight[tuple(self.cad.index(goal))] else "길 없음"
         return "도착"
 
+    def beside(self, goal, way, most=1.0):
+        """물체에 막힌 자리를 벽을 따라 옆이나 위아래로 옮긴다. 설 수 있는 가장 가까운 칸. most 안에 없으면 None"""
+        n, side = int(most / VOXEL), np.array([-way[1], way[0], 0.0])
+        moves = [i * VOXEL * side + np.array([0.0, 0.0, k * VOXEL]) for i in range(-n, n + 1) for k in range(-n, n + 1)]
+        for move in sorted(moves, key=np.linalg.norm):
+            q = goal + move
+            cell = self.cad.index(q)
+            if np.linalg.norm(move) <= most and self.cad.inside(cell) and not self.wide[tuple(cell)]:
+                return q
+        return None
+
     def ask(self, front):
         """통로를 맡는다. 다른 드론이 쓰고 있으면 구획 옆쪽으로 비켜서 기다린다."""
         gate, began, aside = Team.gate(front), time.time(), False
@@ -421,12 +432,17 @@ def tour(drone, points):
         for k, (name, p) in enumerate(points):
             t = time.time()
             drone.marks.goal(k, Marks.ORANGE)
-            end = drone.visit(p)
+            end, moved = drone.visit(p), 0.0
+            if end == "지점이 물체에 막힘" and drone.live:
+                q = drone.beside(p, drone.ways[name])
+                if q is not None and drone.visit(q) == "도착":
+                    end, moved, p = "도착", np.linalg.norm(q - p), q
             off = None
             if end == "도착" and drone.live:             # 점검: 날면서 만든 복셀맵의 표면 1 m 앞에 맞춘다
                 done, off, where = drone.inspect(p, drone.ways[name])
                 drone.held[name] = where
-                end = "도착" if done else "1 m를 맞추지 못함"
+                end = "1 m를 맞추지 못함" if not done else "도착"
+                drone.moved[name] = moved
             elif end == "도착":
                 off = drone.hold(p)
             if end == "도착":
@@ -454,6 +470,7 @@ def check_live(drone, spots):
     np.savez_compressed(folder / "tsdf_map.npz", total=live.map.total, weight=live.map.weight, hits=live.map.hits, state=live.state,
                         origin=live.low, voxel=live.voxel)
     text = [f"- 날면서 만든 복셀맵: 스캔 {live.map.count}장, 한 장 계산에 평균 {np.mean(live.took) * 1000:.0f} ms, 밀려서 버린 스캔 {live.missed}장 ({folder.relative_to(ROOT)})"]
+    text += [f"- 물체에 막혀 옮겨서 점검한 곳: " + ", ".join(f"{n} ({m:.1f} m)" for n, m in drone.moved.items() if m)] if any(drone.moved.values()) else []
     real, gaps = {}, []
     for name, where in drone.held.items():
         if not len(where):
@@ -517,7 +534,7 @@ def main():
         c.takeoffAsync(vehicle_name=NAME).join()
     drone = Visitor(c, cad, None if a.rule else load(a.policy, a.nets), Marks(c, [(p, np.array([0, 0, -0.3])) for _, p in points]),
                     live=LiveSurface() if a.region else None)
-    drone.ways, drone.held = ways, {}
+    drone.ways, drone.held, drone.moved = ways, {}, {}
     began = time.time()
     rows, stopped = tour(drone, points)
     took = time.time() - began

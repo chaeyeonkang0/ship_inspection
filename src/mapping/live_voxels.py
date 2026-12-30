@@ -12,6 +12,7 @@ from src.mapping.distance_map import VoxelSurface
 from src.mapping.voxel_map import FREE, OCCUPIED, TsdfMap, load
 
 SEEN = 1e-6                              # voxel_map.py와 같은 기준
+FAR = 14.0                               # 이보다 먼 점은 쓰지 않는다 (m). 한 구획의 대각선보다 조금 짧다
 
 
 class LiveMap(TsdfMap):
@@ -24,23 +25,56 @@ class LiveMap(TsdfMap):
         self.count = 0
 
     def add(self, origin, points):
-        # 스캔이 닿은 상자만 작은 지도로 계산한 다음 더한다
-        far = np.linalg.norm(points - origin, axis=1)
-        points = points[(far > 0.5) & np.isfinite(far)]
+        """TsdfMap.integrate와 같은 식. 스캔이 닿은 상자 안에서만, 32비트로 계산한다. FAR보다 먼 점은 다가갔을 때 다시 보이므로 뺀다."""
+        ray = points - origin
+        far = np.linalg.norm(ray, axis=1)
+        ok = (far > 0.5) & (far < FAR)
+        points, ray, far = points[ok], ray[ok], far[ok]
         if not len(points):
             return
-        a = np.clip(np.floor((np.minimum(points.min(0), origin) - self.low) / self.voxel).astype(int) - 2, 0, self.shape)
-        b = np.clip(np.ceil((np.maximum(points.max(0), origin) - self.low) / self.voxel).astype(int) + 2, 0, self.shape)
+        v, shape = self.voxel, np.array(self.shape)
+        a = np.clip(np.floor((np.minimum(points.min(0), origin) - self.low) / v).astype(int) - 2, 0, shape)
+        b = np.clip(np.ceil((np.maximum(points.max(0), origin) - self.low) / v).astype(int) + 2, 0, shape)
         if (b <= a).any():
             return
-        part = TsdfMap(self.voxel, self.low + a * self.voxel, self.low + a * self.voxel + (b - a - 0.5) * self.voxel)
-        part.integrate([(origin, points)])
-        box, size = tuple(slice(i, j) for i, j in zip(a, b)), part.shape
-        for mine, new in ((self.total, part.total), (self.weight, part.weight), (self.hits, part.hits)):
+        size, base = b - a, self.low + a * v
+        whole = int(size.prod())
+
+        def cells(p):                                # p: 상자 모서리에서 칸 단위로 잰 위치
+            c = np.floor(p).astype(np.int32)
+            inside = (c[:, 0] >= 0) & (c[:, 1] >= 0) & (c[:, 2] >= 0) & (c[:, 0] < size[0]) & (c[:, 1] < size[1]) & (c[:, 2] < size[2])
+            return c, inside
+
+        def flat(c):
+            return (c[:, 0] * size[1] + c[:, 1]) * size[2] + c[:, 2]
+        c, ok = cells((points + 0.01 * ray / far[:, None] - base) / v)       # 맞은 칸 (1 cm 뒤쪽)
+        hits = np.bincount(flat(c[ok]), minlength=whole)
+        c, ok = cells((points - base) / v)                                   # 같은 칸에 맞은 광선은 하나로 묶는다
+        _, group, n = np.unique(flat(c[ok]), return_inverse=True, return_counts=True)
+        end = np.stack([np.bincount(group, points[ok][:, k]) for k in range(3)], 1) / n[:, None]
+        way = end - origin
+        depth = np.linalg.norm(way, axis=1)
+        way /= depth[:, None]
+        steps = np.ceil((depth + self.behind) / v).astype(int)
+        which = np.repeat(np.arange(len(depth)), steps)
+        along = ((np.arange(len(which)) - np.repeat(np.cumsum(steps) - steps, steps) + 0.5) * v).astype(np.float32)
+        way32, start = way.astype(np.float32), ((origin - base) / v).astype(np.float32)
+        c, ok = cells(start + way32[which] * (along / np.float32(v))[:, None])
+        c, which = c[ok], which[ok]
+        near = along[ok] > depth[which] - self.trunc - 2 * v                 # 표면에서 멀면 거리는 trunc로 잘리므로 자세히 재지 않는다
+        sdf = np.full(len(c), self.trunc, np.float32)
+        sdf[near] = np.einsum("ij,ij->i", (end[which[near]] - base - (c[near] + 0.5) * v), way[which[near]])
+        ok = sdf > -self.behind
+        c, which, sdf = flat(c[ok]), which[ok], sdf[ok]
+        w = (n / np.maximum(depth, 1.0) ** 2)[which]
+        w = np.where(sdf < 0, w * (1 + sdf / self.behind), w)
+        weight, total = np.bincount(c, w, whole), np.bincount(c, w * np.minimum(sdf, self.trunc), whole)
+        box = tuple(slice(i, j) for i, j in zip(a, b))
+        for mine, new in ((self.total, total), (self.weight, weight), (self.hits, hits)):
             mine.reshape(self.shape)[box] += new.reshape(size).astype(np.float32)
-        state = self.state[box]
-        state[self.weight.reshape(self.shape)[box] > SEEN] = FREE
-        state[self.hits.reshape(self.shape)[box] > 0] = OCCUPIED
+        weight, hits, state = weight.reshape(size), hits.reshape(size), self.state[box]
+        state[(weight > 0) & (state == 0) & (self.weight.reshape(self.shape)[box] > SEEN)] = FREE
+        state[hits > 0] = OCCUPIED
         self.count += 1
 
 
@@ -95,7 +129,7 @@ def main():
         t = time.time()
         live.add(*ray)
         took.append(time.time() - t)
-        rays.append(ray)
+        rays.append((ray[0], ray[1][np.linalg.norm(ray[1] - ray[0], axis=1) < FAR]))
         if len(rays) == 15:
             whole.integrate(rays)
             rays = []
