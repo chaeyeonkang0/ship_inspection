@@ -3,6 +3,8 @@
   python -m src.inspection.visit_points --plan        비행하지 않고, 지점과 설계도로 찾은 길만 그린다
   python -m src.inspection.visit_points               model/points.csv의 지점을 적힌 순서대로 간다
   python -m src.inspection.visit_points --points 내파일.csv --near     가까운 지점부터 간다
+  python -m src.inspection.visit_points --region 1 2  CAD로 정한 점검할 곳(src.planning.spots)에서 1, 2번 영역을 돈다.
+                                                     날면서 복셀맵을 만들고 그 표면 1 m 앞에서 벽을 보고 멈춘다
   python -m src.inspection.visit_points --rule        비교용: 학습한 정책 대신 목표로 곧게 가는 규칙으로 난다
 
 1. 길: 설계도에서 벽과 보강재를 피하는 길을 찾는다. 다른 구획으로 갈 때는 통로 가운데를 지난다.
@@ -13,6 +15,7 @@
 위치와 속도는 시뮬레이터 참값이다. 결과: results/visit_points/<날짜_시각>/ report.md, path.png, track.csv
 """
 import argparse
+import csv
 import os
 import sys
 import time
@@ -27,10 +30,12 @@ from src.inspection.auto_inspect import CEILING, D_STOP, FLOOR, GATE_SIDE, GATE_
 from src.inspection.voxel_stop import Marks
 from src.learning.fly import Drone, ease, load
 from src.learning.tank_env import DT, TURN_MAX
+from src.mapping.live_voxels import LiveSurface
 from src.planning.cad import FIRST, LOW, PITCH, VOXEL, CadMap, clear_line, find_path
 from src.sensors.scanner import CLIMB, FLIP, NAME, Scanner, check_map, limit
 
 ROOT = Path(__file__).resolve().parents[2]
+STOP, SETTLE, STRAY = 1.0, 15.0, 0.6      # 점검할 때 표면까지의 거리 (m), 맞추는 제한 시간 (s), 계획한 자리에서 벗어나도 되는 거리 (m)
 TIGHT = 0.75                             # 길이 없을 때 새 물체와의 여유를 0.95 m에서 여기까지 줄인다. 안전장치의 0.7 m보다 크다
 TOP, REACH, HOLD = 1.0, 0.25, 2.0        # 최고 속도 (m/s), 도착으로 보는 거리 (m), 지점에 머무는 시간 (s)
 START = np.array([FIRST, 0.0, 3.0])      # --plan에서 출발로 보는 곳
@@ -108,8 +113,9 @@ class Team:
 
 
 class Visitor(Pilot):
-    def __init__(self, c, cad, policy, marks, team=None):
+    def __init__(self, c, cad, policy, marks, team=None, live=None):
         super().__init__(c, cad, Scanner(c))
+        self.live, self.mapped = live, (np.full(3, np.inf), 0.0)      # live: 날면서 만드는 복셀맵 (LiveSurface)
         self.policy, self.marks, self.body, self.team, self.waited, self.speed = policy, marks, Drone(c), team, 0.0, np.zeros(3)
         self.body.s.read = lambda: None                  # 라이다는 look()에서 한 번만 읽는다
         self.wide, self.tight = self.blocked, self.blocked.copy()
@@ -183,6 +189,11 @@ class Visitor(Pilot):
         known, now, self.blocked = len(self.new), self.blocked, self.wide
         appeared = super().look()                        # 새 물체를 넓은 여유로 wide에 넣는다
         self.blocked = now
+        if self.live and len(self.world):                # 0.4 m 움직였거나 1초가 지날 때마다 한 장씩 쌓는다
+            at, when = self.mapped
+            if np.linalg.norm(self.eye - at) > 0.4 or time.time() - when > 1:
+                self.mapped = self.eye, time.time()
+                self.live.put(self.eye, self.fixed(self.world))
         if appeared:
             near = (self.new[known:][:, None] + self.near_ball).reshape(-1, 3)
             self.tight[tuple(near[self.cad.inside(near)].T)] = True
@@ -315,10 +326,54 @@ class Visitor(Pilot):
             time.sleep(0.05)
         return out
 
+    def inspect(self, goal, way):
+        """벽을 바라보고, 날면서 만든 복셀맵의 표면까지 1 m가 되게 맞춰 머문다. 표면이 아직 지도에 없으면 맞추지 않는다.
+        반환: (맞췄는지, 머문 동안 복셀 표면까지 평균 거리, 머문 동안의 위치들)"""
+        way3, began, calm, held = np.r_[way, 0.0], time.time(), None, []
+        while time.time() - began < SETTLE:
+            tick = time.time()
+            self.look()
+            b = self.body
+            b.points = self.world
+            b.sense()
+            self.marks.path(b.p)
+            if self.c.simGetCollisionInfo(NAME).time_stamp != self.s.hit_time:
+                raise RuntimeError(f"충돌: 위치 {b.p.round(2)}")
+            p, v = self.s.motion()
+            d, off = self.live.ahead(p, way), goal - p
+            planned = off @ way3
+            move = 0.0 if d is None else float(np.clip(d - STOP, planned - STRAY, planned + STRAY))      # 계획한 자리에서 멀리 가지 않는다
+            turn = (np.arctan2(way[1], way[0]) - b.yaw + np.pi) % (2 * np.pi) - np.pi
+            want = 0.8 * (off - planned * way3) + 0.8 * move * way3 - 0.3 * v
+            want = self.spread(p, want / max(np.linalg.norm(want[:2]) / 0.3, abs(want[2]) / CLIMB, 1))
+            z = self.world[:, 2]
+            faces = nearest_faces(self.world[(z > FLOOR + 0.15) & (z < CEILING - 0.15)] - p)
+            safe = np.r_[safe_velocity(want[:2], v[:2], faces, D_STOP), self.limit_vertical(p, want[2])]
+            self.c.moveByVelocityAsync(*map(float, safe * FLIP), 0.4, airsim.DrivetrainType.MaxDegreeOfFreedom,
+                                       airsim.YawMode(True, float(-np.degrees(np.clip(1.5 * turn, -1, 1)))), vehicle_name=NAME)
+            self.track.append((tick, *p, *v, min((x for x, _ in faces), default=np.nan)))
+            aside = np.linalg.norm(off - planned * way3)
+            still = d is not None and abs(d - STOP) < 0.08 and aside < 0.2 and abs(turn) < 0.1 and np.linalg.norm(v) < 0.12
+            if still or calm:
+                calm = calm or tick
+                held.append((*p, np.nan if d is None else d))
+                if tick - calm > HOLD:
+                    break
+            time.sleep(max(DT - (time.time() - tick), 0))
+        h = np.array(held).reshape(-1, 4)
+        return bool(calm and time.time() - calm > HOLD), float(np.nanmean(h[:, 3])) if len(h) else float("nan"), h[:, :3]
+
     def hold(self, goal):
         """지점에 머물며 벗어난 거리(m)를 잰다."""
         out = self.stay(goal, HOLD)
         return float(np.mean(out[len(out) // 2:]))
+
+
+def read_spots(path, regions):
+    """CAD로 정한 점검할 곳. 반환: [(이름, 위치)], 이름 -> 벽을 보는 방향"""
+    with open(path, encoding="utf-8") as f:
+        rows = [r for r in csv.DictReader(f) if int(r["region"]) in regions]
+    return [(r["name"], np.array([float(r[k]) for k in "xyz"])) for r in rows], {r["name"]: np.array([float(r["wx"]), float(r["wy"])]) for r in rows}
 
 
 def nearest_first(cad, blocked, here, points):
@@ -367,11 +422,17 @@ def tour(drone, points):
             t = time.time()
             drone.marks.goal(k, Marks.ORANGE)
             end = drone.visit(p)
-            off = drone.hold(p) if end == "도착" else None
+            off = None
+            if end == "도착" and drone.live:             # 점검: 날면서 만든 복셀맵의 표면 1 m 앞에 맞춘다
+                done, off, where = drone.inspect(p, drone.ways[name])
+                drone.held[name] = where
+                end = "도착" if done else "1 m를 맞추지 못함"
+            elif end == "도착":
+                off = drone.hold(p)
             if end == "도착":
                 drone.marks.goal(k, Marks.GREEN)
             rows.append((name, end, time.time() - t, off))
-            print(f"{NAME} {k + 1:2d}. {name:14s} {end}  {rows[-1][2]:.0f}초" + (f"  지점에서 {off * 100:.0f} cm" if off is not None else ""), flush=True)
+            print(f"{NAME} {k + 1:2d}. {name:14s} {end}  {rows[-1][2]:.0f}초" + (f"  {'표면까지' if drone.live else '지점에서'} {off * 100:.0f} cm" if off is not None else ""), flush=True)
     except (KeyboardInterrupt, RuntimeError) as e:
         stopped = str(e) or "사용자가 멈춤"
         rows.append((points[len(rows)][0], "충돌" if stopped.startswith("충돌") else "멈춤", time.time() - t, None))
@@ -381,16 +442,52 @@ def tour(drone, points):
     return rows + [(n, "가지 못함", 0.0, None) for n, _ in points[len(rows):]], stopped
 
 
+def check_live(drone, spots):
+    """날면서 만든 복셀맵을 저장하고, 멈춘 자리에서 실제 표면까지의 거리를 채점한다. 실제 표면(CAD + 넣은 물체)은 채점에만 쓴다."""
+    from src.inspection.voxel_stop import real_surface
+    live = drone.live
+    live.jobs.join()
+    if live.error:
+        return [f"- **복셀맵 계산이 멈춤**: {live.error}"]
+    folder = ROOT / "data" / "live_maps" / time.strftime("%Y%m%d_%H%M%S")
+    folder.mkdir(parents=True)
+    np.savez_compressed(folder / "tsdf_map.npz", total=live.map.total, weight=live.map.weight, hits=live.map.hits, state=live.state,
+                        origin=live.low, voxel=live.voxel)
+    text = [f"- 날면서 만든 복셀맵: 스캔 {live.map.count}장, 한 장 계산에 평균 {np.mean(live.took) * 1000:.0f} ms, 밀려서 버린 스캔 {live.missed}장 ({folder.relative_to(ROOT)})"]
+    real, gaps = {}, []
+    for name, where in drone.held.items():
+        if not len(where):
+            continue
+        comp, way, p = int(name.split("-")[0]), drone.ways[name], where.mean(0)
+        if comp not in real:
+            q = real_surface(comp)
+            real[comp] = q[(q[:, 2] > 0.2) & (q[:, 2] < 9.75)]       # LiveSurface.ahead와 같은 범위
+        to = real[comp] - p
+        front, side = to[:, :2] @ way, np.abs(to[:, :2] @ np.array([-way[1], way[0]]))
+        ok = (side < 0.45) & (np.abs(to[:, 2]) < 1.05) & (front > 0)
+        if ok.any():
+            gaps.append(front[ok].min())
+    if gaps:
+        g = np.array(gaps)
+        text.append(f"- 멈춘 자리에서 **실제 표면까지**: 평균 {g.mean():.2f} m (최소 {g.min():.2f}, 최대 {g.max():.2f}), 1 m ± 0.1 m 안 {(np.abs(g - 1) <= 0.1).sum()}/{len(g)}곳")
+    return text + [""]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--points", default=str(ROOT / "model" / "points.csv"))
+    ap.add_argument("--region", type=int, nargs="+", help="CAD로 정한 점검할 곳의 영역 번호")
+    ap.add_argument("--spots", default=str(ROOT / "results" / "spots" / "all.csv"))
     ap.add_argument("--near", action="store_true", help="적힌 순서 대신 가까운 지점부터")
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--rule", action="store_true")
     ap.add_argument("--policy", default="td3_potential_1")
     ap.add_argument("--nets", default="slow")
     a = ap.parse_args()
-    points, cad = read_points(a.points), CadMap()
+    points, ways = read_spots(a.spots, a.region) if a.region else (read_points(a.points), {})
+    if not points:
+        sys.exit("그 번호의 영역이 없습니다.")
+    cad = CadMap()
     blocked = cad.near(0.6)
     bad = [n for n, p in points if not cad.inside(cad.index(p)) or blocked[tuple(cad.index(p))]]
     if bad:
@@ -418,7 +515,9 @@ def main():
     c.armDisarm(True, NAME)
     if c.getMultirotorState(NAME).landed_state == airsim.LandedState.Landed:
         c.takeoffAsync(vehicle_name=NAME).join()
-    drone = Visitor(c, cad, None if a.rule else load(a.policy, a.nets), Marks(c, [(p, np.array([0, 0, -0.3])) for _, p in points]))
+    drone = Visitor(c, cad, None if a.rule else load(a.policy, a.nets), Marks(c, [(p, np.array([0, 0, -0.3])) for _, p in points]),
+                    live=LiveSurface() if a.region else None)
+    drone.ways, drone.held = ways, {}
     began = time.time()
     rows, stopped = tour(drone, points)
     took = time.time() - began
@@ -432,8 +531,10 @@ def main():
             f"- 난 거리: 정책 {f['policy']:.0f} m, 통로를 건너는 규칙 {f['gate']:.0f} m, 대신 난 규칙 {f['rule']:.0f} m (곧은 거리의 합)",
             f"- 길을 다시 찾은 횟수: {drone.replans}, 설계도에 없는 칸 {len(drone.new)}개 발견",
             f"- 라이다로 본 가장 가까운 거리: {np.nanmin(track[:, 7]) if len(track) else float('nan'):.2f} m", "",
-            "| 순서 | 지점 | 결과 | 시간 | 머문 동안 지점과의 거리 |", "|---|---|---|---|---|"]
+            f"| 순서 | 지점 | 결과 | 시간 | 머문 동안 {'복셀 표면까지의 거리' if a.region else '지점과의 거리'} |", "|---|---|---|---|---|"]
     text += [f"| {k + 1} | {n} | {e} | {t:.0f}초 | {'' if o is None else f'{o * 100:.0f} cm'} |" for k, (n, e, t, o) in enumerate(rows)]
+    if a.region:
+        text[6:6] = check_live(drone, a.spots)
     (out / "report.md").write_text("\n".join(text) + "\n", encoding="utf-8")
     draw(out / "path.png", cad, points, lines, track, drone.new * VOXEL + LOW + VOXEL / 2, [r[1] for r in rows])
     print("\n".join(text), "\n결과:", out, "\n착륙 중...")

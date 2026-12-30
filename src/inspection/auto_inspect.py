@@ -60,7 +60,7 @@ class Pilot:
         scan = self.s.read()
         if scan is None:
             return False
-        self.world = scan[1] @ scan[2][:3, :3].T + scan[2][:3, 3]
+        self.world, self.eye = scan[1] @ scan[2][:3, :3].T + scan[2][:3, 3], scan[2][:3, 3]
         self.s.capture(scan)
         ijk = self.cad.index(self.fixed(self.world))
         ijk = ijk[self.cad.inside(ijk)]
