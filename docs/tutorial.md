@@ -26,7 +26,7 @@ flowchart TD
 
 정책에 복셀맵을 통째로 넣지는 않는다. 지도에 없는 물체도 라이다로 보고 피하게 하고, 탱크 하나의 모양을 외우지 않게 하기 위해서다.
 
-지금 되는 것 (2026-12-29)
+지금 되는 것 (2026-12-30)
 
 | 단계 | 하는 일 | 언리얼 | 걸리는 시간 | 상태 |
 |---|---|---|---|---|
@@ -101,7 +101,7 @@ python -m src.control.keyboard_control
 
 ## 3. 본 작업: SLAM으로 전체 복셀맵 만들기
 
-논문에 쓰는 방법이다. 정답 위치 대신 **라이다와 아래쪽 고도용 카메라로 구한 위치**로 지도를 만들고, 정답은 오차를 채점할 때만 쓴다.
+정답 위치 대신 **라이다와 아래쪽 고도용 카메라로 구한 위치**로 지도를 만들고, 정답은 출발 자세와 오차 채점에만 쓴다. 지금은 라이다를 설계도(CAD)에 맞추는 방식이고, 설계도 없이 추정하는 LiODOM으로 바꾸는 중이다 ([아래](#고도와-liodom-오차-재기)).
 
 1. 플레이 상태에서 8개 구획을 촘촘히 기록한다. 라이다는 초당 최대 10장이고, 고도용 카메라를 함께 읽어서 컴퓨터에 따라 4~8장으로 줄 수 있다.
    ```
@@ -137,11 +137,10 @@ python -m src.control.keyboard_control
 
 ```
 python -m src.sensors.auto_scan 1 --dense --depth
-python -m src.localization.height_check
 python -m src.mapping.fuse_depth
 ```
 
-첫 줄은 플레이 상태에서 약 2분, 나머지는 언리얼을 꺼도 된다. `height_check`는 같은 방향을 보는 `Down` 카메라의 기록으로 고도 오차를 잰다. 결과는 `results\fusion\<날짜_시각>\`에 있다.
+첫 줄은 플레이 상태에서 약 2분, 둘째 줄은 언리얼을 꺼도 된다. 결과는 `results\fusion\<날짜_시각>\`에 있다.
 
 | 1번 구획 (2026-12-29, 1회) | 구조물 안쪽 면이 나타난 비율 | 물체 표면이 나타난 비율 |
 |---|---|---|
@@ -149,6 +148,22 @@ python -m src.mapping.fuse_depth
 | 라이다 + 카메라 2대 | 98.2% | 99.0% |
 
 라이다와 카메라를 한 창에서 보려면 드론이 바닥에 있을 때 `python -m src.sensors.camera_viewer`를 실행한다 (`S` 저장, `Q` 끝내기). 기록할 때는 끈다.
+
+### 고도와 LiODOM 오차 재기
+
+위에서 `--dense --depth`로 기록했으면 언리얼 없이 바로 잴 수 있다. 폴더를 적지 않으면 가장 최근 기록을 쓴다.
+
+```
+python -m src.localization.height_check
+python -m src.localization.liodom
+```
+
+| 명령 | 재는 것 | 결과 | 4번 구획에서 얻은 값 (2026-12-30) |
+|---|---|---|---|
+| `height_check` | 아래 깊이 카메라 + IMU로 구한 고도 | `results\fusion\<날짜_시각>\height.md` | RMSE 2.9 cm, 최대 12 cm |
+| `liodom` | 설계도 없이 구한 위치 | `results\liodom\<날짜_시각>\report.md` | RMSE 16 cm, 최대 22 cm |
+
+표의 마지막 줄(`+ 고도 + IMU`)이 지금 쓰는 방법이다. 다른 구획을 기록하려면 `auto_scan 1`의 숫자를 바꾼다.
 
 ### 두 논문과 비교
 
