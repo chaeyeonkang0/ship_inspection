@@ -4,6 +4,8 @@
 
 ## 전체 흐름
 
+> 이 문서는 **지금 실행되는 코드**를 따라 하는 순서다. 복셀맵을 먼저 만든 다음 난다. 앞으로는 CAD로 점검할 곳을 정하고 날면서 복셀맵을 만드는 순서로 바꾼다 ([새 전체 흐름](../README.md#전체-흐름)).
+
 ```mermaid
 flowchart TD
     SCAN["① 스캔 비행<br>라이다와 고도 센서 기록"] --> SLAM["② SLAM<br>드론이 있던 위치 계산"]
@@ -316,3 +318,56 @@ python -m src.inspection.voxel_stop
 | `No module named src` | `cd C:\dev\ship_inspection`부터 |
 
 `data\` 폴더는 용량이 커서 GitHub에 없다. 다른 PC에서는 AirSim, 레벨, `data\rl_env`(PyTorch)를 따로 준비해야 한다.
+
+## 명령 모음
+
+**비행 (플레이 상태에서)**
+
+| 하고 싶은 것 | 명령 |
+|---|---|
+| 자율 점검 | `python -m src.inspection.auto_inspect 1 --walls left` |
+| SLAM 위치로 자율 점검 | `python -m src.inspection.auto_inspect 1 --walls left --slam` |
+| 회피 실험: 지도에 없는 기둥 | `python -m src.control.apf_test --obstacle` |
+| 회피 실험: 격벽 | `python -m src.control.apf_test --map data/scans/<배관 없이 스캔한 폴더>` |
+| 키보드 조종 (`--scan`은 스캔 저장) | `python -m src.control.keyboard_control --scan` |
+| 미리 정한 지점 방문 (`model/points.csv`) | `python -m src.inspection.visit_points` |
+| 복셀 표면 1 m 앞에서 멈추기 | `python -m src.inspection.voxel_stop` |
+| 복셀맵용 자동 스캔 (`1`을 붙이면 1번 구획만) | `python -m src.sensors.auto_scan` |
+| SLAM용 촘촘한 기록 | `python -m src.sensors.auto_scan --dense` |
+| 라이다와 카메라 깊이를 함께 기록 | `python -m src.sensors.auto_scan 1 --dense --depth` |
+| 라이다와 카메라 2대를 합친 지도 | `python -m src.mapping.fuse_depth` |
+| 라이다와 카메라를 한 창에서 보기 | `python -m src.sensors.camera_viewer` |
+| 원래 선박에 배관 임시로 넣기 / 빼기 | `python -m src.simulator.add_obstacles` / `--remove` |
+
+**계산 (언리얼 없이)**
+
+| 하고 싶은 것 | 명령 |
+|---|---|
+| 지점을 드론 2대에 나누기 (GAT) | `python -m src.allocation.gat` |
+| GAT 학습 / 채점 | `python -m src.allocation.gat --train` / `--test` |
+| 작업 분배 비교 기준 (벽 32개) | `python -m src.allocation.tasks` |
+| 점검 계획 그림 | `python -m src.inspection.auto_inspect 1 --plan` |
+| 고도 오차 재기 (`--dense --depth` 기록) | `python -m src.localization.height_check data/slam/<폴더>` |
+| SLAM 오차 재기 (CAD 정합) | `python -m src.localization.icp data/slam/<폴더>` |
+| LiODOM 오차 재기 (CAD 없이) | `python -m src.localization.liodom data/slam/<폴더>` |
+| 복셀맵 만들기 | `python -m src.mapping.voxel_map --show` |
+| 복셀맵 입체 그림 | `python -m src.mapping.voxel_view` |
+| 복셀맵을 언리얼 레벨로 | `python -m src.mapping.voxel_to_unreal` |
+
+**학습 (언리얼 없이, PyTorch가 있는 `data\rl_env` 사용)**
+
+| 하고 싶은 것 | 명령 |
+|---|---|
+| 전부 학습 (멈춰도 다시 실행하면 이어서) | `data\rl_env\Scripts\python.exe -m src.learning.train --hours 12 --seeds 10` |
+| 목표에 가까워지면 점수를 주는 보상으로 학습 | `data\rl_env\Scripts\python.exe -m src.learning.train --progress --hours 12 --seeds 10` |
+| `potential`을 포함한 `a*` 4가지 학습 | `data\rl_env\Scripts\python.exe -m src.learning.train --slow --hours 12 --seeds 10` |
+| 신경망을 AirSim에서 쓸 수 있게 변환 | `data\rl_env\Scripts\python.exe -m src.learning.train export --progress` |
+| 학습한 정책으로 AirSim 비행 (플레이 상태에서, airsim_env) | `python -m src.learning.fly td3_velocity_0 --safe` |
+| 지금까지의 결과표와 그림 (`--progress`나 `--slow`를 붙이면 그 학습) | `data\rl_env\Scripts\python.exe -m src.learning.train report` |
+| 학습 없이 참조 행동만 비교 | `python -m src.learning.tank_env` |
+
+결과는 `results/learning/`에 저장된다. `data/`는 GitHub에 없으므로 다른 PC에서는 가상환경을 만들고 `torch`, `numpy`, `matplotlib`을 설치한다.
+
+- 폴더를 적지 않으면 가장 최근 것을 쓴다. 복셀맵은 `data/scans/`, SLAM은 `data/slam/`에서 찾는다.
+- 라이다와 고도 센서 설정을 바꾸면 `python -m src.simulator.settings`를 실행하고 플레이를 다시 누른다.
+- 다른 PC에서는 AirSim을 설치하고 `model/`의 스크립트로 레벨을 다시 만들어야 한다. 경로는 `C:\dev\ship_inspection`을 기준으로 적혀 있다.
